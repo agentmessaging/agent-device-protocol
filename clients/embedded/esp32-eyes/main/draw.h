@@ -13,6 +13,10 @@ typedef struct {
   uint16_t color;        // iris colour, RGB565
 } eye_look_t;
 
-// Fills rows [y0, y0 + rows) of one eye, RGB565 in the panel's byte order (high byte first)
-void eye_draw_rows(const eye_look_t *e, int y0, int rows, uint16_t *out);
+// How a display is mounted: its pin header up, or turned so the header points right or left
+typedef enum { EYE_HEADER_UP, EYE_HEADER_RIGHT, EYE_HEADER_LEFT } eye_mount_t;
+
+// Fills panel rows [y0, y0 + rows) of one eye, RGB565 in the panel's byte order (high byte first),
+// turned so the picture is upright for the way the display is mounted
+void eye_draw_rows(const eye_look_t *e, eye_mount_t mount, int y0, int rows, uint16_t *out);
 uint16_t eye_rgb(int r, int g, int b);

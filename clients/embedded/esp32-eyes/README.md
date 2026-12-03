@@ -10,7 +10,7 @@ and every 2 seconds. This board only listens.
 | `hear` | green, wide, look at you (recording) |
 | `think` | purple, look up and aside (the clip went to the agent) |
 | `talk` | amber, the pupils pulse (speech playing) |
-| `sleep` | nearly closed (not connected, or no line for 6 s) |
+| `sleep` | closed, a thin line (not connected, or no line for 6 s) |
 | `setup` | amber, slow blink (Bluetooth setup mode) |
 
 ## Wiring (Seeed XIAO ESP32-C5, two GC9A01 1.28" round displays)
@@ -32,6 +32,10 @@ source: the main board's 5V to the C5's 5V, and only one USB cable plugged in at
 ```bash
 idf.py set-target esp32c5 && idf.py build flash
 ```
+
+On the XIAO ESP32-C5 the SPI bus runs without DMA: with DMA the displays received nothing (both with ESP-IDF 5.5.6
+and with Arduino_GFX), while the same pins driven by software worked. The displays are mounted turned, pins toward
+the C5 (`MOUNT` in `main/eyes.c`). Each eye shows red, green and blue at start-up, to check the wiring.
 
 The main board's console moves to USB Serial/JTAG (its default UART pin is the link). The eye picture is
 `main/draw.c`; `cc -I main test/draw_test.c main/draw.c -o /tmp/draw_test && /tmp/draw_test` checks it on a computer.
