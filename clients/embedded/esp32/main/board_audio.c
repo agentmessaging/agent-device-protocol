@@ -26,6 +26,7 @@ void adp_sign_init(void);  // board_sign.c
 void adp_sign_hold(void);
 void adp_sign_release(int linger_ms);
 void adp_sign_listening(bool on);
+#include "board_eyes.h"
 bool adp_wake_init(void);  // wake.cc
 void adp_wake_reset(void);
 bool adp_wake_feed(const int16_t *s, int n);
@@ -83,6 +84,7 @@ static int record(int16_t *pcm, int nobody_ms, bool followup, const adp_vad_t *r
   stop_play = !fixed;  // the microphone must not pick up the agent (except in the debug speaker check)
   cancel_followup = false;
   adp_sign_hold();
+  adp_eyes_hearing(true, false);
   esp_err_t err = ESP_OK;
   size_t got;
   if (!mic_on) {
@@ -124,6 +126,7 @@ static int record(int16_t *pcm, int nobody_ms, bool followup, const adp_vad_t *r
   float floor_db = vad.quiet_db;
   if (!mic_on) i2s_channel_disable(mic);
   adp_sign_release(500);
+  adp_eyes_hearing(false, spoke && !fixed);
   ESP_LOGI(TAG, "Talk: %d ms heard, speech %s, room %.1f dBFS", n * 1000 / RATE, spoke ? "yes" : "no", floor_db);
   talking = false;
   if (!spoke) return 0;
@@ -302,6 +305,7 @@ int adp_board_play(const unsigned char *wav, size_t len, bool *played, void *use
     return -1;
   stop_play = false;
   playing = true;
+  adp_eyes_talking(true);
   bool stopped = false;
   ESP_LOGI(TAG, "speaker.play: %u Hz, %u ch, %.1f s", (unsigned)rate, channels, data_len / 2.0f / channels / rate);
   static int16_t out[512];  // 256 stereo frames
@@ -330,6 +334,7 @@ int adp_board_play(const unsigned char *wav, size_t len, bool *played, void *use
   i2s_channel_write(spk, silence, sizeof silence, &w, 100);
   i2s_channel_disable(spk);
   playing = false;
+  adp_eyes_talking(false);
   *played = !stopped;
   if (listening && !stopped) followup_at = esp_timer_get_time() + FOLLOWUP_DELAY_US;
   return 0;

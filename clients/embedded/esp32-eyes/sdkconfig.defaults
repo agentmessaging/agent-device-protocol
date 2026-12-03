@@ -1,0 +1,4 @@
+# Seeed XIAO ESP32-C5. D6/D7 are UART0's pins: the console runs on USB Serial/JTAG so D7 is free for the link
+CONFIG_IDF_TARGET="esp32c5"
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_FREERTOS_HZ=1000

@@ -72,7 +72,9 @@ static void toggle(void *arg) {
   blink = !blink;
   apply();
 }
+#include "board_eyes.h"
 void adp_sign_setup(bool on) {
+  adp_eyes_setup(on);
   if (!blinker) {
     esp_timer_create_args_t a = {.callback = toggle, .name = "setup-sign"};
     esp_timer_create(&a, &blinker);

@@ -18,6 +18,7 @@
 #include "freertos/queue.h"
 #include "nvs_flash.h"
 #include "sodium.h"
+#include "board_eyes.h"
 
 #if CONFIG_ADP_DISPLAY_TEXT
 // Supplied by your board port (see README). Returns 0 when the text is on the screen.
@@ -194,7 +195,10 @@ static bool session(adp_t *adp, const char *uri) {
         esp_websocket_client_send_text(client, (const char *)out, out_len, wait);
       free(out);
       if (rc) break;
-      if (was < 2 && adp->state == 2) ESP_LOGI(TAG, "Connected to the controller for %s", adp->agent);
+      if (was < 2 && adp->state == 2) {
+        ESP_LOGI(TAG, "Connected to the controller for %s", adp->agent);
+        adp_eyes_connected(true);
+      }
     }
 #if CONFIG_ADP_MICROPHONE
     unsigned char *wav, *out;
@@ -212,6 +216,7 @@ static bool session(adp_t *adp, const char *uri) {
     uint32_t seen = last_rx;  // read before the clock, so a newer frame can't make the difference wrap
     if ((uint32_t)now_ms() - seen > 35000) break;  // controller went silent
   }
+  adp_eyes_connected(false);
   esp_websocket_client_destroy(client);
   frame_t f;
   while (xQueueReceive(frames, &f, 0) == pdTRUE) free(f.data);
@@ -221,6 +226,7 @@ static bool session(adp_t *adp, const char *uri) {
 }
 
 void app_main(void) {
+  adp_eyes_init();  // first, so the eyes say "sleep" while the board starts
   // A home address, a relay, or both (home first); a relay needs the encrypted connection
   bool home = private_url(CONFIG_ADP_CONTROLLER_URL), relay = relay_url(CONFIG_ADP_RELAY_URL);
   if ((*CONFIG_ADP_CONTROLLER_URL && !home) || (*CONFIG_ADP_RELAY_URL && (!relay || !CONFIG_ADP_SECURE)) ||
