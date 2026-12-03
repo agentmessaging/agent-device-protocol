@@ -18,6 +18,7 @@ int main(void) {
   assert(px(&e, 160, 120) == 0 && px(&e, 120 - 30, 120) == e.color);
   e.look_x = 0; e.open = 0.05f;                 // closed: the lids cover the iris
   assert(px(&e, 120 + 60, 60) == 0);
+  assert(px(&e, 120, 120) == e.color && px(&e, 20, 120) == e.color);  // one unbroken line, pupil included
   // Turned display: upright (180, 120), inside the slit, is panel (xp = 120, yp = 59); upright (120, 10) is a lid
   eye_look_t s = {.open = 0.2f, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255)};
   static uint16_t band[EYE_W * EYE_H];

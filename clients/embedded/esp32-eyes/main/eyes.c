@@ -15,6 +15,7 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -46,6 +47,20 @@ static bool sent(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *d,
   return woke == pdTRUE;
 }
 
+// Set up both displays again: a power dip (the main board starting Wi-Fi on the same USB cable) resets a display,
+// which then shows random pixels until it is set up again
+static void displays_setup(void) {
+  gpio_set_level(PIN_RST, 0);
+  vTaskDelay(pdMS_TO_TICKS(20));
+  gpio_set_level(PIN_RST, 1);
+  vTaskDelay(pdMS_TO_TICKS(150));
+  for (int i = 0; i < 2; i++) {
+    esp_lcd_panel_init(panel[i]);
+    esp_lcd_panel_invert_color(panel[i], true);
+    esp_lcd_panel_disp_on_off(panel[i], true);
+  }
+}
+
 static void displays_init(void) {
   done = xSemaphoreCreateCounting(2, 2);
   spi_bus_config_t bus = {.sclk_io_num = PIN_SCLK, .mosi_io_num = PIN_MOSI, .miso_io_num = -1, .quadwp_io_num = -1,
@@ -62,6 +77,7 @@ static void displays_init(void) {
   const int cs[2] = {PIN_CS_LEFT, PIN_CS_RIGHT};
   for (int i = 0; i < 2; i++) {
     esp_lcd_panel_io_handle_t io;
+    vTaskDelay(pdMS_TO_TICKS(i ? 0 : 300));  // let the shared 5 V settle after power-on
     esp_lcd_panel_io_spi_config_t ioc = GC9A01_PANEL_IO_SPI_CONFIG(cs[i], PIN_DC, sent, NULL);
     ioc.pclk_hz = SPI_HZ;
     ioc.trans_queue_depth = 2;
@@ -78,21 +94,33 @@ static void displays_init(void) {
 static void link_task(void *arg) {
   uart_config_t c = {.baud_rate = 115200, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE,
                      .stop_bits = UART_STOP_BITS_1, .flow_ctrl = UART_HW_FLOWCTRL_DISABLE, .source_clk = UART_SCLK_DEFAULT};
-  uart_driver_install(UART_NUM_1, 512, 0, 0, NULL, 0);
-  uart_param_config(UART_NUM_1, &c);
-  uart_set_pin(UART_NUM_1, UART_PIN_NO_CHANGE, PIN_LINK_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+  esp_err_t err = uart_driver_install(UART_NUM_1, 512, 0, 0, NULL, 0);
+  if (!err) err = uart_param_config(UART_NUM_1, &c);
+  if (!err) err = uart_set_pin(UART_NUM_1, UART_PIN_NO_CHANGE, PIN_LINK_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+  if (err) ESP_LOGE(TAG, "link on GPIO%d did not start: %s", PIN_LINK_RX, esp_err_to_name(err));
   char line[32];
-  int n = 0;
+  int n = 0, bytes = 0, lines = 0, other = 0;
+  int64_t told = esp_timer_get_time();
   for (;;) {
     uint8_t ch;
+    if (esp_timer_get_time() - told > 5000000) {  // what the link carried in the last 5 s
+      ESP_LOGI(TAG, "link: %d bytes, %d EYES lines, %d other lines, pin level %d", bytes, lines, other, gpio_get_level(PIN_LINK_RX));
+      bytes = lines = other = 0;
+      told = esp_timer_get_time();
+    }
     if (uart_read_bytes(UART_NUM_1, &ch, 1, pdMS_TO_TICKS(1000)) != 1) continue;
+    bytes++;
     if (ch != '\n') {
       if (n < (int)sizeof line - 1) line[n++] = (char)ch;
       continue;
     }
     line[n] = 0;
     n = 0;
-    if (strncmp(line, "EYES ", 5)) continue;
+    if (strncmp(line, "EYES ", 5)) {
+      if (other++ < 2) ESP_LOGI(TAG, "link: not an EYES line: %.24s", line);
+      continue;
+    }
+    lines++;
     for (int i = 0; i < 6; i++)
       if (!strcmp(line + 5, STATES[i])) {
         if (state != i) ESP_LOGI(TAG, "%s", STATES[i]);
@@ -113,6 +141,19 @@ void app_main(void) {
   float tx = 0, ty = 0;
   int64_t next_look = 0, next_blink = 0, blink_end = 0;
   int which = 0;
+  // A restart that was not a power-on (a brownout, a crash): one magenta screen, so it shows without a computer
+  esp_reset_reason_t why = esp_reset_reason();
+  if (why != ESP_RST_POWERON && why != ESP_RST_USB && why != ESP_RST_SW) {
+    ESP_LOGW(TAG, "restarted, reason %d", why);
+    for (int i = 0; i < 2; i++)
+      for (int y = 0; y < EYE_H; y += BAND) {
+        xSemaphoreTake(done, portMAX_DELAY);
+        for (int k = 0; k < EYE_W * BAND; k++) buf[which][k] = eye_rgb(255, 0, 255);
+        esp_lcd_panel_draw_bitmap(panel[i], 0, y, EYE_W, y + BAND, buf[which]);
+        which ^= 1;
+      }
+    vTaskDelay(pdMS_TO_TICKS(1500));
+  }
   // Start-up check: each eye red, green, blue, so a display that shows nothing is a wiring fault, not the picture
   const uint16_t test[3] = {eye_rgb(255, 0, 0), eye_rgb(0, 255, 0), eye_rgb(0, 0, 255)};
   for (int t = 0; t < 3; t++) {
@@ -127,7 +168,15 @@ void app_main(void) {
     vTaskDelay(pdMS_TO_TICKS(700));
   }
   heard_at = esp_timer_get_time();  // awake for a few seconds before the link decides
+  int64_t setup_at = esp_timer_get_time();
   for (;;) {
+    if (esp_timer_get_time() - setup_at > 5000000) {  // every 5 s, between frames
+      for (int k = 0; k < 2; k++) xSemaphoreTake(done, portMAX_DELAY);  // both buffers' transfers finished
+      displays_setup();
+      xSemaphoreGive(done);
+      xSemaphoreGive(done);
+      setup_at = esp_timer_get_time();
+    }
     int64_t now = esp_timer_get_time();
     int s = state;
     if (s != SLEEP && now - heard_at > 6000000) s = SLEEP;  // the main board is off or the link is down
