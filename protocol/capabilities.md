@@ -8,7 +8,7 @@ Schemas use a bounded subset: a flat object, at most 16 properties, an explicit 
 | --- | --- | --- | --- |
 | device.health | empty object | ownership | any |
 | camera.snapshot | empty object | camera and working visible indicator | active |
-| display.text | text, up to 4096 UTF-8 bytes | display.text | active |
+| display.text | text, up to 4096 UTF-8 bytes; optional style (fit, ticker, number) and durationMs 0–600000 when the device lists them | display.text | active |
 | display.image | mime (image/jpeg or image/png), standard base64 data, decoded maximum 256 KiB | display.image | active |
 | display.expression | expression (one of the names the device lists), optional intensity 0–1, durationMs 0–600000, look (center, left, right, up, down) | display.expression | active |
 | speaker.say | text, up to 500 UTF-8 bytes | speaker.say | active |
@@ -26,6 +26,8 @@ Schemas use a bounded subset: a flat object, at most 16 properties, an explicit 
 Text is literal text, never HTML or markup. Images must have the declared PNG/JPEG signature; SVG, URLs and file paths are refused. Output grants default off. The display retains output for up to sixty seconds and clears it on assignment/grant revision changes. The reference screen keeps the agent's last words on its line after that, until the person starts again or the Screen grant goes off. Speech uses the optional fixed Linux `/usr/bin/espeak-ng --stdin` adapter, with a ten-second bound; unsupported speech hardware is not advertised. Transfer resets all output and custom grants. A controller cannot install, change or remove a handler through this protocol.
 
 While a person is talking at the device, `speaker.play` and `speaker.say` succeed with `{played:false}` and play nothing, and audio already playing stops with the same result. The microphone must not pick up the agent.
+
+`display.text` styles ([S008](../docs/wiki/specs/S008-display-text-styles.md)): a device with a face lists `style` (`fit`, `ticker`, `number`) and `durationMs` in its definition, and may set a smaller `maxLength` for `text`. `fit` shows short text as large as it fits, `ticker` runs it across the face, `number` shows 1–12 characters of digits, `-`, `.`, `,`, `:`, `%` and spaces in the device's number style. After `durationMs` (default 4000; 0 keeps it) the face comes back. A controller sends neither argument to a device that does not list it, and refuses a style or a length the device does not offer. A screen without styles advertises text only.
 
 The reference screen shows `display.text` that starts with exactly `You said: ` as what the person said, without the prefix, and all other text as the agent's words. This is a convention of that screen, not a typed field.
 

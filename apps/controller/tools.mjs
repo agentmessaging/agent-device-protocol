@@ -4,6 +4,8 @@ import {
   validateSchema,
   imageBytes,
   checkExpression,
+  checkText,
+  TEXT_STYLES,
   EXPRESSIONS,
   LOOKS,
 } from "../../packages/sdk/capabilities.mjs";
@@ -23,8 +25,18 @@ export const toolDefinitions = [
   {
     name: "device_show_text",
     description:
-      "Show plain text on the active device with local display permission.",
-    inputSchema: schema({ device, text: { type: "string", maxLength: 4096 } }),
+      "Show plain text on the active device with local display permission. A device that lists styles (S008) also takes style: fit (short words both eyes show, such as WHAT!! or OMG), ticker (text running across, such as BREAKING NEWS) or number (digits such as 33% or 758), and durationMs, after which it goes back to its face.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        device,
+        text: { type: "string", maxLength: 4096 },
+        style: { type: "string", enum: [...TEXT_STYLES] },
+        durationMs: { type: "integer", minimum: 0, maximum: 600000 },
+      },
+      required: ["device", "text"],
+      additionalProperties: false,
+    },
   },
   {
     name: "device_show_image",
@@ -244,7 +256,9 @@ export async function executeTool(
                     .filter((k) => args[k] !== undefined)
                     .map((k) => [k, args[k]]),
                 )
-              : { text: args.text };
+              : Object.fromEntries(
+                  ["text", "style", "durationMs"].filter((k) => args[k] !== undefined).map((k) => [k, args[k]]),
+                );
       if (name === "device_custom") {
         validateSchema(definition.args);
         if (definition.activation !== "any") {
@@ -256,6 +270,7 @@ export async function executeTool(
       if (capability === "display.image") imageBytes(payload);
       if (capability === "display.expression")
         checkExpression(registration.capabilityDefinitions?.[capability], payload);
+      if (capability === "display.text") checkText(registration.capabilityDefinitions?.[capability], payload);
       const result = await dependencies.exchange(
         device.origin,
         identity,

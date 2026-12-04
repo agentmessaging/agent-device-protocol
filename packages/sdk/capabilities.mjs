@@ -9,12 +9,26 @@ export const EXPRESSIONS = Object.freeze([
   "curious", "confused", "skeptical", "sad", "scared", "angry", "sleepy", "bored",
 ]);
 export const LOOKS = Object.freeze(["center", "left", "right", "up", "down"]);
+export const TEXT_STYLES = Object.freeze(["fit", "ticker", "number"]);
+/** display.text as a screen without S008 styles advertises it: text only, shown until the next call */
+export const PLAIN_TEXT = Object.freeze({
+  activation: "active",
+  args: Object.freeze(object({ text: { type: "string", maxLength: 4096 } })),
+});
 export const builtinCapabilities = Object.freeze({
   "device.health": { activation: "any", args: object({}) },
   "camera.snapshot": { activation: "active", args: object({}) },
+  // S008: style and durationMs only for a device that lists them; a plain screen advertises PLAIN_TEXT
   "display.text": {
     activation: "active",
-    args: object({ text: { type: "string", maxLength: 4096 } }),
+    args: {
+      ...object({
+        text: { type: "string", maxLength: 4096 },
+        style: { type: "string", enum: TEXT_STYLES, maxLength: 8 },
+        durationMs: { type: "integer", minimum: 0, maximum: 600000 },
+      }),
+      required: ["text"],
+    },
   },
   "display.image": {
     activation: "active",
@@ -78,6 +92,23 @@ export function checkExpression(definition, args) {
     !names.includes(args.expression)
   )
     throw new Error("Expression is not offered by the device");
+}
+/**
+ * S008: style and durationMs go only to a device whose display.text definition lists them, a style only from its
+ * enum, and text no longer than its own bound. A number is digits with - . , : % and spaces. No definition: the
+ * device decides.
+ */
+export function checkText(definition, args) {
+  if (args.style === "number" && !/^(?=.*[0-9])[0-9 .,:%-]{1,12}$/.test(args.text))
+    throw new Error("Number text must be digits with - . , : % or spaces, at most 12");
+  const p = definition?.args?.properties;
+  if (!p) return;
+  for (const k of ["style", "durationMs"])
+    if (args[k] !== undefined && !p[k]) throw new Error("Text " + k + " is not offered by the device");
+  if (args.style !== undefined && !(Array.isArray(p.style.enum) && p.style.enum.includes(args.style)))
+    throw new Error("Text style is not offered by the device");
+  if (Number.isInteger(p.text?.maxLength) && Buffer.byteLength(args.text) > p.text.maxLength)
+    throw new Error("Text is longer than the device shows");
 }
 export function validateSchema(schema) {
   if (

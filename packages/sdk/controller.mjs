@@ -4,6 +4,7 @@ import { endpoint } from "./controller-state.mjs";
 import {
   builtinCapabilities,
   checkExpression,
+  checkText,
   validateSchema,
   validateArguments,
   imageBytes,
@@ -286,6 +287,7 @@ export class Controller {
     if (capability === "speaker.play") audioBytes(args);
     if (capability === "display.expression")
       checkExpression(d.definitions?.[capability], args);
+    if (capability === "display.text") checkText(d.definitions?.[capability], args);
     const guard =
       definition.activation === "any" ? null : this.guard(a, d, signal);
     try {
