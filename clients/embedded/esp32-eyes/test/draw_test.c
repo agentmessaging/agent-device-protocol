@@ -19,12 +19,13 @@ int main(void) {
   e.look_x = 0; e.open = 0.05f;                 // closed: the lids cover the iris
   assert(px(&e, 120 + 60, 60) == 0);
   assert(px(&e, 120, 120) == e.color && px(&e, 20, 120) == e.color);  // one unbroken line, pupil included
-  // Turned display: upright (180, 120), inside the slit, is panel (xp = 120, yp = 59); upright (120, 10) is a lid
+  // Turned display (mirrored back): upright (180, 120), inside the slit, is panel (xp = 120, yp = 180); upright
+  // (120, 10), a lid, is panel (10, 120)
   eye_look_t s = {.open = 0.2f, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255)};
   static uint16_t band[EYE_W * EYE_H];
   eye_draw_rows(&s, EYE_HEADER_RIGHT, 0, EYE_H, band);
-  assert(band[59 * EYE_W + 120] == s.color);
-  assert(band[(EYE_W - 1 - 120) * EYE_W + 10] == 0);
+  assert(band[180 * EYE_W + 120] == s.color);
+  assert(band[120 * EYE_W + 10] == 0);
   // A band of upright rows lands where the whole picture has it, for every mount: both eyes change the same rows
   static uint16_t whole[EYE_W * EYE_H], part[EYE_W * 24];
   eye_look_t b = {.open = 0.7f, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .tilt = 0.5f, .inner = 1};

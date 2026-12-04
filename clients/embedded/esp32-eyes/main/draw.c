@@ -54,15 +54,22 @@ static uint16_t pixel(const prep_t *p, int x, int y) {
   return d2 >= (ir - 4) * (ir - 4) ? p->rim : p->color;
 }
 
+// Panel (xp, yp) -> upright picture (x, y). A turned display also shows the picture mirrored left to right (seen on
+// the toy: ✅ was backwards), so the turned mounts mirror x back.
+static void upright(eye_mount_t mount, int xp, int yp, int *x, int *y) {
+  *x = xp, *y = yp;
+  if (mount == EYE_HEADER_RIGHT) *x = yp, *y = xp;
+  else if (mount == EYE_HEADER_LEFT) *x = EYE_W - 1 - yp, *y = EYE_H - 1 - xp;
+}
+
 void eye_draw_rows(const eye_look_t *e, eye_mount_t mount, int y0, int rows, uint16_t *out) {
   prep_t pr;
   prepare(e, &pr);
   for (int yp = y0; yp < y0 + rows; yp++) {
     uint16_t *p = out + (yp - y0) * EYE_W;
     for (int xp = 0; xp < EYE_W; xp++) {
-      int x = xp, y = yp;  // panel (xp, yp) -> upright picture (x, y)
-      if (mount == EYE_HEADER_RIGHT) { x = EYE_W - 1 - yp; y = xp; }
-      else if (mount == EYE_HEADER_LEFT) { x = yp; y = EYE_H - 1 - xp; }
+      int x, y;
+      upright(mount, xp, yp, &x, &y);
       p[xp] = pixel(&pr, x, y);
     }
   }
@@ -79,9 +86,8 @@ void eye_draw_band(const eye_look_t *e, eye_mount_t mount, int y0, int rows, uin
   else if (mount == EYE_HEADER_LEFT) x0 = EYE_H - y0 - rows, w = rows, ty = 0, h = EYE_H;  // upright y = H-1-xp
   for (int yp = ty; yp < ty + h; yp++)
     for (int xp = x0; xp < x0 + w; xp++) {
-      int x = xp, y = yp;  // panel (xp, yp) -> upright picture (x, y), as in eye_draw_rows
-      if (mount == EYE_HEADER_RIGHT) { x = EYE_W - 1 - yp; y = xp; }
-      else if (mount == EYE_HEADER_LEFT) { x = yp; y = EYE_H - 1 - xp; }
+      int x, y;
+      upright(mount, xp, yp, &x, &y);
       out[(yp - ty) * w + (xp - x0)] = pixel(&pr, x, y);
     }
   rect[0] = x0, rect[1] = ty, rect[2] = x0 + w, rect[3] = ty + h;

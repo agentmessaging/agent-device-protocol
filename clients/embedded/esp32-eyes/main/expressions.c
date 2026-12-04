@@ -21,7 +21,7 @@ static const expression_t TABLE[EXPRESSIONS] = {
     {{E(1, 0, 0.3f, 84, 40, 255, 50, 120, EYE_ROUND), E(1, 0, 0.3f, 84, 40, 255, 50, 120, EYE_ROUND)}},          // love: the ❤️ icon
     {{EL(0.7f, -0.25f, 0.45f, 74, 30, 255, 120, 170, EYE_ROUND, 0.4f, 0.6f),
       EL(0.7f, -0.25f, 0.45f, 74, 30, 255, 120, 170, EYE_ROUND, 0.4f, 0.6f)}},                                    // shy
-    {{E(1, 0, 0.45f, 80, 30, 0, 220, 255, EYE_ROUND), E(1, 0, 0, 80, 30, 0, 220, 255, EYE_ARC)}},                // wink
+    {{E(1, 0, 0.45f, 80, 30, 0, 220, 255, EYE_ROUND), E(0.03f, 0, 0, 80, 30, 0, 220, 255, EYE_ROUND)}},          // wink: closed as a line
     {{EL(1, 0, 0, 100, 20, 0, 220, 255, EYE_ROUND, 0, 0), EL(1, 0, 0, 100, 20, 0, 220, 255, EYE_ROUND, 0, 0)}},  // surprised
     {{EL(1, 0, 0, 92, 36, 120, 220, 255, EYE_ROUND, 0.5f, -0.3f),
       EL(1, 0, 0, 92, 36, 120, 220, 255, EYE_ROUND, 0.5f, -0.3f)}},                                        // curious
