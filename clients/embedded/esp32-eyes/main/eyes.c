@@ -216,6 +216,7 @@ void app_main(void) {
   bool text_on = false;
   int64_t text_until = 0;
   unsigned text_seen = 0;
+  bool demo = false;  // what is shown comes from the power-on showcase, which plays even without the link
   const int LOVE = expression_index("love");
   int heart = -1;
   for (int i = 0; i < ICON_COUNT; i++)
@@ -276,10 +277,11 @@ void app_main(void) {
     if (fresh_text) {
       text_set(&text, text_style_req, req_text, now);
       text_on = true, text_until = text_ms ? now + text_ms * 1000LL : 0, expr = -1, showcase = SHOWCASE_END;
+      demo = false;
     } else if (text_on && text_until && now > text_until) {
       text_on = false;
     }
-    if (fresh) text_on = false;
+    if (fresh) text_on = false, demo = false;
     if (fresh) {
       expr = ri, expr_k = rk, expr_look = rl, expr_icon = ric, expr_until = rms ? now + rms * 1000LL : 0;
       showcase = SHOWCASE_END;
@@ -289,17 +291,18 @@ void app_main(void) {
     if (!text_on && expr < 0 && showcase >= EXPRESSIONS + ICON_COUNT && showcase < SHOWCASE_END) {  // then the text
       int k = showcase++ - EXPRESSIONS - ICON_COUNT;
       text_set(&text, SHOW_TEXT[k].style, SHOW_TEXT[k].text, now);
-      text_on = true, text_until = now + SHOW_TEXT[k].ms * 1000LL;
+      text_on = true, text_until = now + SHOW_TEXT[k].ms * 1000LL, demo = true;
     }
     if (!text_on && expr < 0 && showcase < EXPRESSIONS + ICON_COUNT) {  // power-on: every expression 1.2 s, icon 0.4 s
       bool face = showcase < EXPRESSIONS;
       expr = face ? showcase : 0, expr_icon = face ? -1 : showcase - EXPRESSIONS, expr_k = 100, expr_look = -1;
       expr_until = now + (face ? 1200000 : 400000);
-      showcase++;
+      showcase++, demo = true;
     }
     if (expr < 0) expr_icon = -1;
-    // The board's own states clear an expression from the link; the power-on showcase plays even without the link
-    if ((s == SLEEP || s == SETUP) && showcase >= SHOWCASE_END) expr = -1, expr_icon = -1, text_on = false;
+    if (expr < 0 && !text_on) demo = false;
+    // The board's own states clear what the link sent; the showcase's last item still plays to its end
+    if ((s == SLEEP || s == SETUP) && !demo) expr = -1, expr_icon = -1, text_on = false;
     bool texting = text_on && s != HEAR;  // the listening sign comes first
     if (texting) text_frame(&text, now);
     float t = now / 1e6f;
