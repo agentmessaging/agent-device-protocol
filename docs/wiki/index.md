@@ -20,6 +20,7 @@ Updated: 2026-12-04. Proposed work below is **not implemented** by these documen
 - [S007 — Expressions on a device's face](specs/S007-display-expression.md): `display.expression` with a fixed list of names, a duration and a look direction; the device draws them and keeps its own signs first; accepted, SDK implemented.
 - [S008 — Text styles on a device's face](specs/S008-display-text-styles.md): `display.text` with optional `style` (fit, ticker, number) and `durationMs` for a device that lists them; accepted, SDK implemented.
 - [S009 — Animation of what a face shows](specs/S009-face-animation.md): optional `animation` (none, pulse, bounce, fade, shake, float, rise) on `display.expression` and `display.text`, from the device's list; accepted, SDK implemented.
+- [S010 — Pictures and video on a device's face](specs/S010-pictures-and-video-on-a-face.md): `display.image` for a while on a face, and `display.video`, a short MJPEG clip; accepted, SDK implemented.
 
 ## Work items
 

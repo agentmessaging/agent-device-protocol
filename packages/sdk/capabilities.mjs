@@ -12,6 +12,16 @@ export const LOOKS = Object.freeze(["center", "left", "right", "up", "down"]);
 export const TEXT_STYLES = Object.freeze(["fit", "ticker", "number"]);
 /** S009: how what a face shows moves; none keeps it still */
 export const ANIMATIONS = Object.freeze(["none", "pulse", "bounce", "fade", "shake", "float", "rise"]);
+/** display.image as a screen without S010's durationMs and animation advertises it */
+export const PLAIN_IMAGE = Object.freeze({
+  activation: "active",
+  args: Object.freeze(
+    object({
+      mime: { type: "string", enum: ["image/jpeg", "image/png"], maxLength: 16 },
+      data: { type: "string", maxLength: 349528 },
+    }),
+  ),
+});
 /** display.text as a screen without S008 styles advertises it: text only, shown until the next call */
 export const PLAIN_TEXT = Object.freeze({
   activation: "active",
@@ -33,16 +43,35 @@ export const builtinCapabilities = Object.freeze({
       required: ["text"],
     },
   },
+  // S010: durationMs and animation only for a face that lists them; a plain screen advertises PLAIN_IMAGE
   "display.image": {
     activation: "active",
-    args: object({
-      mime: {
-        type: "string",
-        enum: ["image/jpeg", "image/png"],
-        maxLength: 16,
-      },
-      data: { type: "string", maxLength: 349528 },
-    }),
+    args: {
+      ...object({
+        mime: {
+          type: "string",
+          enum: ["image/jpeg", "image/png"],
+          maxLength: 16,
+        },
+        data: { type: "string", maxLength: 349528 },
+        durationMs: { type: "integer", minimum: 0, maximum: 600000 },
+        animation: { type: "string", enum: ANIMATIONS, maxLength: 8 },
+      }),
+      required: ["mime", "data"],
+    },
+  },
+  // S010: a short silent clip, MJPEG (baseline JPEG pictures one after another), at most 1 MiB decoded
+  "display.video": {
+    activation: "active",
+    args: {
+      ...object({
+        mime: { type: "string", enum: ["video/x-motion-jpeg"], maxLength: 24 },
+        data: { type: "string", maxLength: 1398104 },
+        fps: { type: "integer", minimum: 1, maximum: 30 },
+        loop: { type: "boolean" },
+      }),
+      required: ["mime", "data", "fps"],
+    },
   },
   "speaker.say": {
     activation: "active",
@@ -252,6 +281,42 @@ export function voiceBytes(data) {
   )
     throw new Error("Invalid audio size or encoding");
   return bytes;
+}
+/** S010: durationMs goes only to a device whose display.image definition lists it. No definition: the device decides. */
+export function checkImage(definition, args) {
+  const p = definition?.args?.properties;
+  if (p && args.durationMs !== undefined && !p.durationMs)
+    throw new Error("Image durationMs is not offered by the device");
+}
+/**
+ * S010: an MJPEG clip: exact base64 of at most 1 MiB, baseline JPEG pictures one after another (each from FFD8 to
+ * FFD9), 1 to 900 of them. Returns the pictures' byte ranges.
+ */
+export function videoBytes(args) {
+  const bytes = Buffer.from(args.data, "base64");
+  if (!bytes.length || bytes.length > 1048576 || bytes.toString("base64") !== args.data)
+    throw new Error("Invalid video size or encoding");
+  const frames = [];
+  for (let at = 0; at < bytes.length; ) {
+    if (bytes[at] !== 255 || bytes[at + 1] !== 216) throw new Error("Invalid video format");
+    let end = -1;
+    for (let i = at + 2; i + 1 < bytes.length; i++) {
+      if (bytes[i] !== 255) continue;
+      const m = bytes[i + 1];
+      if (m === 217) {
+        end = i + 2;
+        break;
+      }
+      if (m === 0 || m === 1 || m === 255 || (m >= 208 && m <= 215)) continue;  // stuffing, padding, restarts
+      // Any other marker carries its length: skipping it keeps an FFD9 inside (a thumbnail) from ending the picture
+      if (i + 3 < bytes.length) i += 1 + bytes.readUInt16BE(i + 2);
+    }
+    if (end < 0) throw new Error("Invalid video format");
+    frames.push([at, end]);
+    at = end;
+  }
+  if (frames.length > 900) throw new Error("Invalid video length");
+  return { bytes, frames };
 }
 export function imageBytes(args) {
   const bytes = Buffer.from(args.data, "base64");

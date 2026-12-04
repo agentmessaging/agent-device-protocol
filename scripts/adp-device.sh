@@ -29,6 +29,8 @@ Commands:
   listen <device> [seconds]          Record the microphone, 1 to 10 s (default 5); prints the WAV path
   show <device> "<text>"             Show text on the device's display
   show-image <device> <file>         Show a PNG or JPEG, up to 256 KiB
+  play-video <device> <file> [fps] [--loop]
+                                     Play the first 20 s of any video on the device's face (S010); needs ffmpeg
   say <device> "<text>"              Say up to 500 bytes of text
   run <device> <custom.owner.action> [--arg name=value]...   A capability the device's owner defined
                                      --arg makes true, false and numbers typed; --string keeps text as text
@@ -139,6 +141,26 @@ case "$cmd" in
     esac
     [ "$(wc -c < "$2")" -le 262144 ] || die "The image is over 256 KiB"
     resolve "$1"; invoke "$KEY" display.image "$(base64 < "$2" | tr -d '\n' | jq -Rsc --arg m "$mime" '{mime: $m, data: .}')" >/dev/null; echo "Shown."
+    ;;
+  play-video)
+    loop=false
+    if [ "${!#}" = --loop ]; then loop=true; set -- "${@:1:$(($# - 1))}"; fi
+    [ $# -ge 2 ] && [ $# -le 3 ] || die "Usage: play-video <device> <file> [fps] [--loop]"
+    [ -f "$2" ] || die "No such file: $2"
+    fps="${3:-12}"
+    [[ "$fps" =~ ^[0-9]+$ ]] && [ "$fps" -ge 1 ] && [ "$fps" -le 30 ] || die "fps must be 1 to 30"
+    command -v ffmpeg >/dev/null 2>&1 || die "play-video needs ffmpeg"
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    # A round 240 px face: fill the square, then lower the quality until the clip is at most 1 MiB
+    for q in 5 8 12 18 25 31; do
+      ffmpeg -loglevel error -y -i "$2" -t 20 -an -vf "fps=$fps,scale=240:240:force_original_aspect_ratio=increase,crop=240:240" \
+        -q:v "$q" -f mjpeg "$tmp/clip.mjpeg" || die "ffmpeg could not read $2"
+      [ "$(wc -c < "$tmp/clip.mjpeg")" -le 1048576 ] && break
+    done
+    [ "$(wc -c < "$tmp/clip.mjpeg")" -le 1048576 ] || die "Still over 1 MiB: use a shorter clip or a lower fps"
+    resolve "$1"
+    invoke "$KEY" display.video "$(base64 < "$tmp/clip.mjpeg" | tr -d '\n' | jq -Rsc --argjson f "$fps" --argjson l "$loop" '{mime: "video/x-motion-jpeg", data: ., fps: $f, loop: $l}')" >/dev/null
+    echo "Playing."
     ;;
   say)
     [ $# -eq 2 ] || die "Usage: say <device> \"<text>\""
