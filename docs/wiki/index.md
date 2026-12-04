@@ -1,6 +1,6 @@
 # Device protocol knowledge index
 
-Updated: 2026-11-22. Proposed work below is **not implemented** by these documents.
+Updated: 2026-12-04. Proposed work below is **not implemented** by these documents.
 
 ## Start here
 
@@ -17,6 +17,7 @@ Updated: 2026-11-22. Proposed work below is **not implemented** by these documen
 - [S004 — Listening for a wake phrase](specs/S004-wake-phrase-listening.md): a local listening state with its own grant and sign, so a person can say the agent's name instead of pressing a button; proposed.
 - [S005 — Wi-Fi networks for a device that travels](specs/S005-device-networks.md): `network.add`, `network.remove` and `network.list` with a local grant, and a Bluetooth setup mode for the owner's phone; proposed.
 - [S006 — Connecting through a public relay](specs/S006-public-relay.md): `wss://` with S003 inside, and a separate relay listener that never gives loopback trust; proposed.
+- [S007 — Expressions on a device's face](specs/S007-display-expression.md): `display.expression` with a fixed list of names, a duration and a look direction; the device draws them and keeps its own signs first; accepted, SDK implemented.
 
 ## Work items
 
@@ -30,6 +31,7 @@ Updated: 2026-11-22. Proposed work below is **not implemented** by these documen
 - [F007 — Encrypted home network connection](backlog/F007-encrypted-home-network-connection.md): P2, done; S003 in the SDK, tested on a computer.
 - [F008 — ESP32-S3 eyes and ears](backlog/F008-esp32-eyes-and-ears.md): P2, proposed; camera, talk control and speaker on a XIAO ESP32-S3 Sense; depends on F007.
 - [F009 — Wake phrase listening](backlog/F009-wake-phrase-listening.md): P2, proposed; "Hey Bruce" and "Hey Lola" models, the board and the kiosk; depends on S004 and F008.
+- [F013 — Expressive eyes for the toy](backlog/F013-expressive-eyes.md): P2, in progress; the conversation's emotions on the toy's eyes, decided by the agent; depends on S007 and a faster eyes board.
 
 ## Sources
 
