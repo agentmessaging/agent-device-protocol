@@ -13,6 +13,7 @@
 #include "expressions.h"
 #include "icons.h"
 #include "text.h"
+#include "motion.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "driver/uart.h"
@@ -37,6 +38,8 @@
 #define BAND 24  // rows per transfer
 // On the toy the displays' pins face the C5: the left eye's header points right, the right eye's left
 static const eye_mount_t MOUNT[2] = {EYE_HEADER_LEFT, EYE_HEADER_RIGHT};  // each is the other turned 180°: hearts were upside down
+// Display 1 is the one on the left of a person facing the toy (seen 2026-12-04: the ticker started mid-face)
+enum { LEFT = 1 };
 #define SPI_HZ (20 * 1000 * 1000)  // jumper wires: 40 MHz can garble the picture
 
 static const char *TAG = "eyes";
@@ -200,8 +203,9 @@ void app_main(void) {
   xTaskCreate(link_task, "link", 3072, NULL, 5, NULL);
   uint16_t *buf[2] = {heap_caps_malloc(EYE_W * BAND * 2, MALLOC_CAP_DMA), heap_caps_malloc(EYE_W * BAND * 2, MALLOC_CAP_DMA)};
   // The person sees eye 0 on the left; its side towards the other eye is +x in the upright picture
-  eye_look_t e[2] = {{.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .inner = 1},
-                     {.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .inner = -1}};
+  // The side towards the other eye is +x in the upright picture for the left eye, -x for the right one
+  eye_look_t e[2] = {{.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .inner = LEFT == 0 ? 1 : -1},
+                     {.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .inner = LEFT == 1 ? 1 : -1}};
   float tx = 0, ty = 0;
   int64_t next_look = 0, next_blink = 0;
   int blink_frames = 0;
@@ -216,6 +220,8 @@ void app_main(void) {
   bool text_on = false;
   int64_t text_until = 0;
   unsigned text_seen = 0;
+  int last_shown = -1;
+  int64_t icon_since = 0;
   bool demo = false;  // what is shown comes from the power-on showcase, which plays even without the link
   const int LOVE = expression_index("love");
   int heart = -1;
@@ -293,10 +299,10 @@ void app_main(void) {
       text_set(&text, SHOW_TEXT[k].style, SHOW_TEXT[k].text, now);
       text_on = true, text_until = now + SHOW_TEXT[k].ms * 1000LL, demo = true;
     }
-    if (!text_on && expr < 0 && showcase < EXPRESSIONS + ICON_COUNT) {  // power-on: every expression 1.2 s, icon 0.4 s
+    if (!text_on && expr < 0 && showcase < EXPRESSIONS + ICON_COUNT) {  // power-on: every expression 1.2 s, icon 1 s
       bool face = showcase < EXPRESSIONS;
       expr = face ? showcase : 0, expr_icon = face ? -1 : showcase - EXPRESSIONS, expr_k = 100, expr_look = -1;
-      expr_until = now + (face ? 1200000 : 400000);
+      expr_until = now + (face ? 1200000 : 1000000);  // an icon long enough to see it move
       showcase++, demo = true;
     }
     if (expr < 0) expr_icon = -1;
@@ -342,11 +348,17 @@ void app_main(void) {
       next_blink = now + (int64_t)(rnd(2.5f, 6.0f) * 1e6f);
     }
     int shown = expr_icon >= 0 ? expr_icon : expr == LOVE ? heart : -1;  // love is the ❤️ emoji
+    if (shown != last_shown) icon_since = now, last_shown = shown;  // the motion starts when the icon appears
     bool icon = expr >= 0 && shown >= 0 && s != HEAR;  // the listening sign comes first
     for (int i = 0; i < 2; i++) {
-      e[i].overlay = texting ? text_pixel : NULL, e[i].overlay_ctx = &text, e[i].eye = i;
+      e[i].overlay = texting ? text_pixel : NULL, e[i].overlay_ctx = &text, e[i].eye = i == LEFT ? 0 : 1;
       e[i].icon = icon ? ICONS[shown].px : NULL;
       e[i].icon_palette = icon ? ICONS[shown].palette : NULL;
+      if (icon) {
+        motion_t m;
+        icon_motion(ICONS[shown].name, (int)((now - icon_since) / 1000), &m);
+        e[i].icon_dx = m.dx, e[i].icon_dy = m.dy, e[i].icon_scale = m.scale, e[i].icon_fade = m.fade;
+      }
       bool blink = !icon && blink_frames > 0 && g[i].shape == EYE_ROUND && g[i].open > 0.2f;
       e[i].look_x = approach(e[i].look_x, tx, 0.35f);
       e[i].look_y = approach(e[i].look_y, ty, 0.35f);

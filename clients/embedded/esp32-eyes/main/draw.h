@@ -19,6 +19,7 @@ typedef struct {
   // S007 icon: when set, the eye is this 120 x 120 picture drawn twice as big (see icons.h)
   const uint8_t *icon;
   const uint16_t *icon_palette;
+  int icon_dx, icon_dy, icon_scale, icon_fade;  // motion (see motion.h); scale 0 means 32, fade 0 means 256
   // S008 text: when set, every pixel comes from overlay (eye 0 is the person's left)
   uint16_t (*overlay)(const void *ctx, int eye, int x, int y);
   const void *overlay_ctx;

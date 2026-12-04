@@ -13,6 +13,8 @@ typedef struct {
   uint16_t color, white, rim;
   const uint8_t *icon;
   const uint16_t *icon_palette;
+  int icon_dx, icon_dy, icon_scale;
+  uint16_t faded[16];
   uint16_t (*overlay)(const void *ctx, int eye, int x, int y);
   const void *overlay_ctx;
   int eye;
@@ -28,6 +30,12 @@ static void prepare(const eye_look_t *e, prep_t *p) {
   p->lower = (int)(e->lower * e->iris * 1.4f);
   p->color = e->color, p->white = eye_rgb(255, 255, 255), p->rim = eye_rgb(20, 20, 30);
   p->icon = e->icon, p->icon_palette = e->icon_palette;
+  p->icon_dx = e->icon_dx, p->icon_dy = e->icon_dy, p->icon_scale = e->icon_scale > 0 ? e->icon_scale : 32;
+  int fade = e->icon_fade > 0 ? e->icon_fade : 256;
+  for (int i = 0; p->icon && i < 16; i++) {  // the palette at this brightness
+    uint16_t v = (uint16_t)((e->icon_palette[i] << 8) | (e->icon_palette[i] >> 8));
+    p->faded[i] = eye_rgb(((v >> 11) << 3) * fade >> 8, (((v >> 5) & 63) << 2) * fade >> 8, ((v & 31) << 3) * fade >> 8);
+  }
   p->overlay = e->overlay, p->overlay_ctx = e->overlay_ctx, p->eye = e->eye;
 }
 
@@ -35,9 +43,13 @@ static void prepare(const eye_look_t *e, prep_t *p) {
 static uint16_t pixel(const prep_t *p, int x, int y) {
   const int ir = p->ir;
   if (p->overlay) return p->overlay(p->overlay_ctx, p->eye, x, y);
-  if (p->icon) {  // 120 x 120, two pixels a byte (left in the high nibble), drawn twice as big
-    int i = (y >> 1) * (EYE_W / 2) + (x >> 1);
-    return p->icon_palette[i & 1 ? p->icon[i >> 1] & 15 : p->icon[i >> 1] >> 4];
+  if (p->icon) {  // 120 x 120, two pixels a byte (left in the high nibble), scale/16 screen pixels each, moved
+    int ix = 60 + (x - EYE_W / 2 - p->icon_dx) * 16 / p->icon_scale, iy = 60 + (y - EYE_H / 2 - p->icon_dy) * 16 / p->icon_scale;
+    if (x - EYE_W / 2 - p->icon_dx < 0) ix--;  // division rounds towards zero; keep the left half from doubling
+    if (y - EYE_H / 2 - p->icon_dy < 0) iy--;
+    if (ix < 0 || ix >= 120 || iy < 0 || iy >= 120) return 0;
+    int i = iy * 120 + ix;
+    return p->faded[i & 1 ? p->icon[i >> 1] & 15 : p->icon[i >> 1] >> 4];
   }
   if (p->closed) {  // closed (asleep, or mid-blink): one solid line across the whole eye
     int ex = x - EYE_W / 2;
