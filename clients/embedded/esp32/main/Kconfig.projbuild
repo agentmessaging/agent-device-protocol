@@ -199,4 +199,13 @@ menu "Agent Device Protocol"
         help
             For example 10.0.0.79:5514. Empty: logs stay on the USB console.
 
+    config ADP_UPDATE_URL
+        string "Take firmware updates from (http://IPV4:PORT/file.bin), test boards only"
+        default ""
+        depends on ADP_DOCTOR
+        help
+            Every 30 s the board reads this file's header and installs it when it is a different build, then
+            restarts. Plain HTTP and no signature: only for a board on a bench, on a network you trust. Needs the
+            two-slot partition table (partitions-8mb-ota.csv) and CONFIG_ESP_HTTPS_OTA_ALLOW_HTTP. Empty: off.
+
 endmenu

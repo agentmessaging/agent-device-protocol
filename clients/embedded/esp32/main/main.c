@@ -270,6 +270,8 @@ void app_main(void) {
   ESP_LOGI(TAG, "Device public key (safe to share): %s", adp.key);
 #if CONFIG_ADP_DOCTOR
   extern void adp_board_debug_start(void);  // board_debug.c
+  extern void adp_board_netlog_start(void);
+  adp_board_netlog_start();  // the self-check's results reach the log host too (a board on a charger has no USB log)
   adp_board_doctor(wifi, CONFIG_ADP_CONTROLLER_URL);
   adp_board_debug_start();
 #endif
