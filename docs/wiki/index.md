@@ -19,6 +19,7 @@ Updated: 2026-12-04. Proposed work below is **not implemented** by these documen
 - [S006 — Connecting through a public relay](specs/S006-public-relay.md): `wss://` with S003 inside, and a separate relay listener that never gives loopback trust; proposed.
 - [S007 — Expressions on a device's face](specs/S007-display-expression.md): `display.expression` with a fixed list of names, a duration and a look direction; the device draws them and keeps its own signs first; accepted, SDK implemented.
 - [S008 — Text styles on a device's face](specs/S008-display-text-styles.md): `display.text` with optional `style` (fit, ticker, number) and `durationMs` for a device that lists them; accepted, SDK implemented.
+- [S009 — Animation of what a face shows](specs/S009-face-animation.md): optional `animation` (none, pulse, bounce, fade, shake, float, rise) on `display.expression` and `display.text`, from the device's list; accepted, SDK implemented.
 
 ## Work items
 
