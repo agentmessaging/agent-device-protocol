@@ -28,7 +28,7 @@ Reopen Lola's Claude Code session in that workspace and approve the local MCP se
 | device_speaker | Plays supplied mono 16 kHz signed little-endian 16-bit PCM, up to 10 seconds |
 | device_show_text / device_show_image | Locally permitted text, with a style (fit, ticker, number) and a duration when the device lists them ([S008](wiki/specs/S008-display-text-styles.md)), or a bounded JPEG/PNG |
 | device_say | Locally permitted speech through espeak-ng |
-| device_express | A locally permitted expression on the device's face, from the names the device lists ([S007](wiki/specs/S007-display-expression.md)) |
+| device_express | A locally permitted expression on the device's face, from the names the device lists, and optionally an emoji the eyes become, from the device's icon list ([S007](wiki/specs/S007-display-expression.md)) |
 | device_custom | Only owner-installed custom operations and declared arguments |
 
 Use `device_jump` or `node apps/controller/cli.mjs jump macbook` to select the device before sensors, media or output. Inventory and health remain available on idle devices. `list` works without a key or devices. Existing peer.json profiles migrate when a known URL is first discovered; registered devices are stored by key, with one atomic active selection.

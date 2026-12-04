@@ -51,7 +51,7 @@ export const toolDefinitions = [
   {
     name: "device_express",
     description:
-      "Show an expression on the active device's face, for the feeling of the conversation: for example happy when the person laughs, love when they say something kind, confused when you do not understand. The device lists the names it can show; it changes back to neutral after durationMs (0 keeps it).",
+      "Show an expression on the active device's face, for the feeling of the conversation: for example happy when the person laughs, love when they say something kind, confused when you do not understand. The device lists the names it can show; it changes back to neutral after durationMs (0 keeps it). For strong emphasis, add icon: one emoji from the device's list (for example 🍕 or ✈️), which the eyes become for durationMs.",
     inputSchema: {
       type: "object",
       properties: {
@@ -60,6 +60,7 @@ export const toolDefinitions = [
         intensity: { type: "number", minimum: 0, maximum: 1 },
         durationMs: { type: "integer", minimum: 0, maximum: 600000 },
         look: { type: "string", enum: [...LOOKS] },
+        icon: { type: "string", maxLength: 32 },
       },
       required: ["device", "expression"],
       additionalProperties: false,
@@ -252,7 +253,7 @@ export async function executeTool(
             ? { mime: args.mime, data: args.data }
             : name === "device_express"
               ? Object.fromEntries(
-                  ["expression", "intensity", "durationMs", "look"]
+                  ["expression", "intensity", "durationMs", "look", "icon"]
                     .filter((k) => args[k] !== undefined)
                     .map((k) => [k, args[k]]),
                 )

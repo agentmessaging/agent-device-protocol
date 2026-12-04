@@ -75,6 +75,7 @@ export const builtinCapabilities = Object.freeze({
         intensity: { type: "number", minimum: 0, maximum: 1 },
         durationMs: { type: "integer", minimum: 0, maximum: 600000 },
         look: { type: "string", enum: LOOKS, maxLength: 8 },
+        icon: { type: "string", maxLength: 32 },
       }),
       required: ["expression"],
     },
@@ -92,6 +93,12 @@ export function checkExpression(definition, args) {
     !names.includes(args.expression)
   )
     throw new Error("Expression is not offered by the device");
+  if (args.icon === undefined) return;
+  if (!isIcon(args.icon)) throw new Error("Icon is not an emoji");
+  // A device that lists no icons shows none; with no definition at all, the device decides
+  const icons = definition?.args?.properties?.icon?.enum;
+  if (definition && !(Array.isArray(icons) && icons.length <= MAX_ICONS && icons.includes(args.icon)))
+    throw new Error("Icon is not offered by the device");
 }
 /**
  * S008: style and durationMs go only to a device whose display.text definition lists them, a style only from its
@@ -110,6 +117,9 @@ export function checkText(definition, args) {
   if (Number.isInteger(p.text?.maxLength) && Buffer.byteLength(args.text) > p.text.maxLength)
     throw new Error("Text is longer than the device shows");
 }
+/** S007: an icon is one Unicode emoji (an RGI emoji sequence, at most 32 UTF-8 bytes); a device lists at most 128 */
+export const MAX_ICONS = 128;
+export const isIcon = (v) => typeof v === "string" && Buffer.byteLength(v) <= 32 && /^\p{RGI_Emoji}$/v.test(v);
 export function validateSchema(schema) {
   if (
     !schema ||
