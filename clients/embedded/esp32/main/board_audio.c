@@ -335,6 +335,20 @@ int adp_board_play(const unsigned char *wav, size_t len, bool *played, void *use
   return 0;
 }
 
+// The debug console's "beep": one second of 1 kHz through the agent's own speech path, at the current volume
+void adp_board_beep(void) {
+  const int n = RATE;
+  unsigned char *w = malloc(44 + n * 2);
+  if (!w) return;
+  wav_header(w, n);
+  int16_t *s = (int16_t *)(w + 44);
+  for (int i = 0; i < n; i++) s[i] = (int16_t)(16000 * sinf(2 * (float)M_PI * 1000 * i / RATE));
+  bool played = false;
+  int rc = adp_board_play(w, 44 + n * 2, &played, NULL);
+  ESP_LOGI(TAG, "beep: %s", rc ? "the speaker output failed" : played ? "played" : "not played (busy)");
+  free(w);
+}
+
 int adp_board_audio_init(bool microphone, bool speaker) {
   adp_sign_init();
   if (speaker) {
