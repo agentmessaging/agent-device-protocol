@@ -1,5 +1,19 @@
 menu "Agent Device Protocol"
 
+    config ADP_EYES
+        bool "Send the board's state to an eyes board (UART)"
+        default n
+        help
+            Sends one line ("EYES idle", "hear", "think", "talk", "sleep", "setup") when the
+            state changes and every 2 s, at 115200 baud, for clients/embedded/esp32-eyes.
+            On the XIAO ESP32-S3 the default pin is D6 (GPIO43), the console UART's pin:
+            set the console to USB Serial/JTAG.
+
+    config ADP_EYES_TX
+        int "Eyes link TX GPIO"
+        default 43
+        depends on ADP_EYES
+
     config ADP_WIFI_SSID
         string "Wi-Fi network name"
         default ""

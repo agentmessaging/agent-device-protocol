@@ -199,6 +199,183 @@ static cJSON *definition(const char *activation, const char *text_key) {
   return d;
 }
 
+const char *const adp_expressions[16] = {"neutral", "happy", "laughing", "excited", "love", "shy", "wink", "surprised",
+                                         "curious", "confused", "skeptical", "sad", "scared", "angry", "sleepy", "bored"};
+const char *const adp_looks[5] = {"center", "left", "right", "up", "down"};
+
+static int index_of(const char *const *list, int n, const char *v) {
+  for (int i = 0; i < n; i++)
+    if (!strcmp(list[i], v)) return i;
+  return -1;
+}
+
+// S009: the device's animations as the enum of animation, when it has any
+static void add_animation(const adp_t *adp, cJSON *d) {
+  if (adp->animation_count <= 0) return;
+  cJSON *p = cJSON_AddObjectToObject(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(d, "args"), "properties"), "animation");
+  cJSON_AddStringToObject(p, "type", "string");
+  cJSON_AddItemToObject(p, "enum", cJSON_CreateStringArray(adp->animations, adp->animation_count));
+  cJSON_AddNumberToObject(p, "maxLength", 8);
+}
+
+static bool valid_animation(const adp_t *adp, const cJSON *k) {
+  return cJSON_IsString(k) && index_of(adp->animations, adp->animation_count, k->valuestring) >= 0;
+}
+
+// The same definition as builtinCapabilities["display.expression"] in packages/sdk/capabilities.mjs, with the
+// device's own lists: the expression names and, when it has any, its icons (at most 128)
+static cJSON *expression_definition(const adp_t *adp) {
+  cJSON *d = cJSON_Parse("{\"activation\":\"active\",\"args\":{\"type\":\"object\",\"properties\":{"
+                         "\"expression\":{\"type\":\"string\",\"maxLength\":16},"
+                         "\"intensity\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1},"
+                         "\"durationMs\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":600000},"
+                         "\"look\":{\"type\":\"string\",\"maxLength\":8},"
+                         "\"icon\":{\"type\":\"string\",\"maxLength\":32}},"
+                         "\"required\":[\"expression\"],\"additionalProperties\":false}}");
+  cJSON *props = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(d, "args"), "properties");
+  cJSON_AddItemToObject(cJSON_GetObjectItemCaseSensitive(props, "expression"), "enum", cJSON_CreateStringArray(adp_expressions, 16));
+  cJSON_AddItemToObject(cJSON_GetObjectItemCaseSensitive(props, "look"), "enum", cJSON_CreateStringArray(adp_looks, 5));
+  if (adp->icon_count > 0)
+    cJSON_AddItemToObject(cJSON_GetObjectItemCaseSensitive(props, "icon"), "enum",
+                          cJSON_CreateStringArray(adp->icons, adp->icon_count > 128 ? 128 : adp->icon_count));
+  add_animation(adp, d);
+  return d;
+}
+
+static bool valid_expression(const adp_t *adp, const cJSON *args) {
+  if (!cJSON_IsObject(args)) return false;
+  const cJSON *k;
+  cJSON_ArrayForEach(k, args) {
+    if (!strcmp(k->string, "expression")) {
+      if (!cJSON_IsString(k) || index_of(adp_expressions, 16, k->valuestring) < 0) return false;
+    } else if (!strcmp(k->string, "intensity")) {
+      if (!cJSON_IsNumber(k) || k->valuedouble < 0 || k->valuedouble > 1) return false;
+    } else if (!strcmp(k->string, "durationMs")) {
+      if (!cJSON_IsNumber(k) || k->valuedouble != (double)(int)k->valuedouble || k->valuedouble < 0 || k->valuedouble > 600000)
+        return false;
+    } else if (!strcmp(k->string, "look")) {
+      if (!cJSON_IsString(k) || index_of(adp_looks, 5, k->valuestring) < 0) return false;
+    } else if (!strcmp(k->string, "icon")) {
+      if (!cJSON_IsString(k) || index_of(adp->icons, adp->icon_count > 128 ? 128 : adp->icon_count, k->valuestring) < 0)
+        return false;
+    } else if (!strcmp(k->string, "animation")) {
+      if (!valid_animation(adp, k)) return false;
+    } else {
+      return false;
+    }
+  }
+  return cJSON_IsString(cJSON_GetObjectItemCaseSensitive(args, "expression"));
+}
+
+// S010: builtinCapabilities["display.image"] for a face that decodes JPEG only, and display.video
+static cJSON *picture_definition(const adp_t *adp) {
+  cJSON *d = cJSON_Parse("{\"activation\":\"active\",\"args\":{\"type\":\"object\",\"properties\":{"
+                         "\"mime\":{\"type\":\"string\",\"enum\":[\"image/jpeg\"],\"maxLength\":16},"
+                         "\"data\":{\"type\":\"string\",\"maxLength\":349528},"
+                         "\"durationMs\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":600000}},"
+                         "\"required\":[\"mime\",\"data\"],\"additionalProperties\":false}}");
+  add_animation(adp, d);
+  return d;
+}
+
+static const char VIDEO_DEFINITION[] =
+    "{\"activation\":\"active\",\"args\":{\"type\":\"object\",\"properties\":{"
+    "\"mime\":{\"type\":\"string\",\"enum\":[\"video/x-motion-jpeg\"],\"maxLength\":24},"
+    "\"data\":{\"type\":\"string\",\"maxLength\":1398104},"
+    "\"fps\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":30},"
+    "\"loop\":{\"type\":\"boolean\"}},"
+    "\"required\":[\"mime\",\"data\",\"fps\"],\"additionalProperties\":false}}";
+
+static bool whole(const cJSON *k, int lo, int hi) {
+  return cJSON_IsNumber(k) && k->valuedouble == (double)(int)k->valuedouble && k->valuedouble >= lo && k->valuedouble <= hi;
+}
+
+static bool valid_picture(const adp_t *adp, const cJSON *args) {
+  if (!cJSON_IsObject(args)) return false;
+  const cJSON *k;
+  cJSON_ArrayForEach(k, args) {
+    if (!strcmp(k->string, "mime")) {
+      if (!cJSON_IsString(k) || strcmp(k->valuestring, "image/jpeg")) return false;
+    } else if (!strcmp(k->string, "data")) {
+      if (!cJSON_IsString(k) || strlen(k->valuestring) > 349528) return false;
+    } else if (!strcmp(k->string, "durationMs")) {
+      if (!whole(k, 0, 600000)) return false;
+    } else if (!strcmp(k->string, "animation")) {
+      if (!valid_animation(adp, k)) return false;
+    } else {
+      return false;
+    }
+  }
+  return cJSON_GetObjectItemCaseSensitive(args, "mime") && cJSON_GetObjectItemCaseSensitive(args, "data");
+}
+
+static bool valid_video(const cJSON *args) {
+  if (!cJSON_IsObject(args)) return false;
+  const cJSON *k;
+  cJSON_ArrayForEach(k, args) {
+    if (!strcmp(k->string, "mime")) {
+      if (!cJSON_IsString(k) || strcmp(k->valuestring, "video/x-motion-jpeg")) return false;
+    } else if (!strcmp(k->string, "data")) {
+      if (!cJSON_IsString(k) || strlen(k->valuestring) > 1398104) return false;
+    } else if (!strcmp(k->string, "fps")) {
+      if (!whole(k, 1, 30)) return false;
+    } else if (!strcmp(k->string, "loop")) {
+      if (!cJSON_IsBool(k)) return false;
+    } else {
+      return false;
+    }
+  }
+  return cJSON_GetObjectItemCaseSensitive(args, "mime") && cJSON_GetObjectItemCaseSensitive(args, "data") &&
+         cJSON_GetObjectItemCaseSensitive(args, "fps");
+}
+
+size_t adp_mjpeg_next(const unsigned char *b, size_t len, size_t at) {
+  if (at + 1 >= len || b[at] != 0xff || b[at + 1] != 0xd8) return 0;
+  for (size_t i = at + 2; i + 1 < len; i++) {
+    if (b[i] != 0xff) continue;
+    unsigned m = b[i + 1];
+    if (m == 0xd9) return i + 2;
+    if (m == 0 || m == 1 || m == 0xff || (m >= 0xd0 && m <= 0xd7)) continue;  // stuffing, padding, restarts
+    if (i + 3 < len) i += 1 + ((size_t)b[i + 2] << 8 | b[i + 3]);  // a segment with its length
+  }
+  return 0;
+}
+
+// S008: builtinCapabilities["display.text"] in packages/sdk/capabilities.mjs, with this device's styles and bound
+static cJSON *styled_definition(const adp_t *adp) {
+  cJSON *d = cJSON_Parse("{\"activation\":\"active\",\"args\":{\"type\":\"object\",\"properties\":{"
+                         "\"text\":{\"type\":\"string\"},"
+                         "\"style\":{\"type\":\"string\",\"maxLength\":8},"
+                         "\"durationMs\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":600000}},"
+                         "\"required\":[\"text\"],\"additionalProperties\":false}}");
+  cJSON *props = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(d, "args"), "properties");
+  cJSON_AddNumberToObject(cJSON_GetObjectItemCaseSensitive(props, "text"), "maxLength", adp->text_max);
+  cJSON_AddItemToObject(cJSON_GetObjectItemCaseSensitive(props, "style"), "enum",
+                        cJSON_CreateStringArray(adp->text_styles, adp->text_style_count));
+  add_animation(adp, d);
+  return d;
+}
+
+static bool valid_styled(const adp_t *adp, const cJSON *args) {
+  if (!cJSON_IsObject(args)) return false;
+  const cJSON *k;
+  cJSON_ArrayForEach(k, args) {
+    if (!strcmp(k->string, "text")) {
+      if (!cJSON_IsString(k) || strlen(k->valuestring) > (size_t)adp->text_max) return false;
+    } else if (!strcmp(k->string, "style")) {
+      if (!cJSON_IsString(k) || index_of(adp->text_styles, adp->text_style_count, k->valuestring) < 0) return false;
+    } else if (!strcmp(k->string, "durationMs")) {
+      if (!cJSON_IsNumber(k) || k->valuedouble != (double)(int)k->valuedouble || k->valuedouble < 0 || k->valuedouble > 600000)
+        return false;
+    } else if (!strcmp(k->string, "animation")) {
+      if (!valid_animation(adp, k)) return false;
+    } else {
+      return false;
+    }
+  }
+  return cJSON_IsString(cJSON_GetObjectItemCaseSensitive(args, "text"));
+}
+
 // Wi-Fi passwords cross only an encrypted connection (S005)
 static bool has_networks(const adp_t *adp) { return adp->secure && adp->net_add && adp->net_remove && adp->net_list; }
 
@@ -211,15 +388,30 @@ static cJSON *registration(adp_t *adp, cJSON *r) {
   cJSON_AddStringToObject(r, "assignedAgent", adp->agent);
   cJSON_AddItemToArray(caps, cJSON_CreateString("device.health"));
   cJSON_AddItemToObject(defs, "device.health", definition("any", NULL));
-  if (adp->show_text) {
+  if (adp->show_text || adp->show_styled) {
     cJSON_AddItemToArray(caps, cJSON_CreateString("display.text"));
-    cJSON_AddItemToObject(defs, "display.text", definition("active", "text"));
+    cJSON_AddItemToObject(defs, "display.text", adp->show_styled ? styled_definition(adp) : definition("active", "text"));
     cJSON_AddTrueToObject(perm, "display.text");
+  }
+  if (adp->express) {
+    cJSON_AddItemToArray(caps, cJSON_CreateString("display.expression"));
+    cJSON_AddItemToObject(defs, "display.expression", expression_definition(adp));
+    cJSON_AddTrueToObject(perm, "display.expression");
   }
   if (adp->snapshot) {
     cJSON_AddItemToArray(caps, cJSON_CreateString("camera.snapshot"));
     cJSON_AddItemToObject(defs, "camera.snapshot", definition("active", NULL));
     cJSON_AddTrueToObject(perm, "camera");
+  }
+  if (adp->show_picture) {
+    cJSON_AddItemToArray(caps, cJSON_CreateString("display.image"));
+    cJSON_AddItemToObject(defs, "display.image", picture_definition(adp));
+    cJSON_AddTrueToObject(perm, "display.image");
+  }
+  if (adp->play_video) {
+    cJSON_AddItemToArray(caps, cJSON_CreateString("display.video"));
+    cJSON_AddItemToObject(defs, "display.video", cJSON_Parse(VIDEO_DEFINITION));
+    cJSON_AddTrueToObject(perm, "display.video");
   }
   if (adp->play) {
     // capabilities.md: mime audio/wav, standard base64 data of at most 384 KiB decoded
@@ -259,8 +451,12 @@ static cJSON *registration(adp_t *adp, cJSON *r) {
 }
 
 // The argument checks of validateArguments() for the capabilities this client has. Omitted args mean {}.
-static bool valid_args(const char *capability, const cJSON *args) {
+static bool valid_args(const adp_t *adp, const char *capability, const cJSON *args) {
   bool text_cap = !strcmp(capability, "display.text");
+  if (!strcmp(capability, "display.expression")) return valid_expression(adp, args);
+  if (!strcmp(capability, "display.image")) return valid_picture(adp, args);
+  if (!strcmp(capability, "display.video")) return valid_video(args);
+  if (text_cap && adp->show_styled) return valid_styled(adp, args);
   if (!strcmp(capability, "network.add") || !strcmp(capability, "network.remove")) {
     bool add = capability[8] == 'a';
     const cJSON *ssid = field(args, "ssid"), *pw = field(args, "password");
@@ -283,17 +479,64 @@ static bool valid_args(const char *capability, const cJSON *args) {
 
 // Standard base64 WAV with the RIFF/WAVE signature, as audioBytes() in packages/sdk/capabilities.mjs checks it:
 // it must decode exactly (no whitespace or trailing bytes) to 44..max bytes.
-static unsigned char *wav_bytes(const char *b64, size_t max, size_t *len) {
+static unsigned char *base64_bytes(const char *b64, size_t max, size_t *len) {
   size_t n = strlen(b64), cap = n / 4 * 3, got = 0;
   const char *end = NULL;
-  unsigned char *wav = cap ? malloc(cap) : NULL;
-  if (!wav || sodium_base642bin(wav, cap, b64, n, NULL, &got, &end, sodium_base64_VARIANT_ORIGINAL) || end != b64 + n ||
-      got < 44 || got > max || memcmp(wav, "RIFF", 4) || memcmp(wav + 8, "WAVE", 4)) {
-    free(wav);
+  unsigned char *out = cap ? malloc(cap) : NULL;
+  if (!out || sodium_base642bin(out, cap, b64, n, NULL, &got, &end, sodium_base64_VARIANT_ORIGINAL) || end != b64 + n ||
+      !got || got > max) {
+    free(out);
     return NULL;
   }
   *len = got;
+  return out;
+}
+
+static unsigned char *wav_bytes(const char *b64, size_t max, size_t *len) {
+  unsigned char *wav = base64_bytes(b64, max, len);
+  if (wav && (*len < 44 || memcmp(wav, "RIFF", 4) || memcmp(wav + 8, "WAVE", 4))) free(wav), wav = NULL;
   return wav;
+}
+
+static void invalid(cJSON *r) {
+  cJSON_AddFalseToObject(r, "ok");
+  cJSON_AddStringToObject(r, "error", "invalid_arguments");
+}
+
+static void shown(cJSON *r, bool yes) {
+  cJSON_AddTrueToObject(r, "ok");
+  cJSON_AddBoolToObject(cJSON_AddObjectToObject(r, "value"), "shown", yes);
+}
+
+// S010: one whole JPEG, as imageBytes() checks it
+static void picture_result(adp_t *adp, const cJSON *args, cJSON *r) {
+  size_t len = 0;
+  unsigned char *jpeg = base64_bytes(field(args, "data")->valuestring, ADP_MAX_PICTURE, &len);
+  const cJSON *ms = field(args, "durationMs"), *anim = field(args, "animation");
+  if (!jpeg || len < 4 || jpeg[0] != 0xff || jpeg[1] != 0xd8 || jpeg[len - 2] != 0xff || jpeg[len - 1] != 0xd9)
+    invalid(r);
+  else
+    shown(r, !adp->show_picture(jpeg, len, ms ? (int)ms->valuedouble : 4000, anim ? anim->valuestring : "", adp->user));
+  free(jpeg);
+}
+
+// S010: JPEG pictures one after another, nothing between, at most ADP_MAX_VIDEO_FRAMES
+static void video_result(adp_t *adp, const cJSON *args, cJSON *r) {
+  size_t len = 0, at = 0;
+  int n = 0;
+  unsigned char *clip = base64_bytes(field(args, "data")->valuestring, ADP_MAX_VIDEO, &len);
+  while (clip && at < len && n <= ADP_MAX_VIDEO_FRAMES) {
+    size_t end = adp_mjpeg_next(clip, len, at);
+    if (!end) break;
+    at = end, n++;
+  }
+  if (!clip || at != len || n > ADP_MAX_VIDEO_FRAMES) {
+    free(clip);
+    invalid(r);
+    return;
+  }
+  const cJSON *loop = field(args, "loop");
+  shown(r, !adp->play_video(clip, len, (int)field(args, "fps")->valuedouble, cJSON_IsTrue(loop), adp->user));
 }
 
 static void play_result(adp_t *adp, const cJSON *args, cJSON *r) {
@@ -377,9 +620,12 @@ static cJSON *invoke(adp_t *adp, const cJSON *msg, cJSON *r) {
   static const char *allowed[] = {"to", "id", "challenge", "type", "capability", "args"};
   const cJSON *cap = field(msg, "capability"), *args = field(msg, "args"), *k;
   bool ok = cJSON_IsString(cap) &&
-            (!strcmp(cap->valuestring, "device.health") || (adp->show_text && !strcmp(cap->valuestring, "display.text")) ||
+            (!strcmp(cap->valuestring, "device.health") || ((adp->show_text || adp->show_styled) && !strcmp(cap->valuestring, "display.text")) ||
              (adp->snapshot && !strcmp(cap->valuestring, "camera.snapshot")) ||
              (adp->play && !strcmp(cap->valuestring, "speaker.play")) ||
+             (adp->express && !strcmp(cap->valuestring, "display.expression")) ||
+             (adp->show_picture && !strcmp(cap->valuestring, "display.image")) ||
+             (adp->play_video && !strcmp(cap->valuestring, "display.video")) ||
              (has_networks(adp) && (!strcmp(cap->valuestring, "network.add") || !strcmp(cap->valuestring, "network.remove") ||
                                     !strcmp(cap->valuestring, "network.list"))));
   cJSON_ArrayForEach(k, msg) {
@@ -391,7 +637,7 @@ static cJSON *invoke(adp_t *adp, const cJSON *msg, cJSON *r) {
   if (!ok) {
     cJSON_AddFalseToObject(r, "ok");
     cJSON_AddStringToObject(r, "error", "denied");
-  } else if (!valid_args(cap->valuestring, args)) {
+  } else if (!valid_args(adp, cap->valuestring, args)) {
     cJSON_AddFalseToObject(r, "ok");
     cJSON_AddStringToObject(r, "error", "invalid_arguments");
   } else if (!strcmp(cap->valuestring, "device.health")) {
@@ -403,9 +649,26 @@ static cJSON *invoke(adp_t *adp, const cJSON *msg, cJSON *r) {
     snapshot_result(adp, r);
   } else if (!strcmp(cap->valuestring, "speaker.play")) {
     play_result(adp, args, r);
+  } else if (!strcmp(cap->valuestring, "display.image")) {
+    picture_result(adp, args, r);
+  } else if (!strcmp(cap->valuestring, "display.video")) {
+    video_result(adp, args, r);
+  } else if (!strcmp(cap->valuestring, "display.expression")) {
+    const cJSON *in = field(args, "intensity"), *ms = field(args, "durationMs"), *look = field(args, "look"),
+                *icon = field(args, "icon");
+    int rc = adp->express(field(args, "expression")->valuestring, in ? (float)in->valuedouble : 1.0f,
+                          ms ? (int)ms->valuedouble : 4000, look ? look->valuestring : "", icon ? icon->valuestring : "",
+                          field(args, "animation") ? field(args, "animation")->valuestring : "", adp->user);
+    cJSON_AddTrueToObject(r, "ok");
+    cJSON_AddBoolToObject(cJSON_AddObjectToObject(r, "value"), "shown", rc == 0);
   } else if (!strncmp(cap->valuestring, "network.", 8)) {
     network_result(adp, cap->valuestring + 8, args, r);
-  } else if (adp->show_text(field(args, "text")->valuestring, adp->user)) {
+  } else if (adp->show_styled ? adp->show_styled(field(args, "text")->valuestring,
+                                                  field(args, "style") ? field(args, "style")->valuestring : "fit",
+                                                  field(args, "durationMs") ? (int)field(args, "durationMs")->valuedouble : 4000,
+                                                  field(args, "animation") ? field(args, "animation")->valuestring : "",
+                                                  adp->user)
+                              : adp->show_text(field(args, "text")->valuestring, adp->user)) {
     cJSON_AddFalseToObject(r, "ok");
     cJSON_AddStringToObject(r, "error", "hardware_unavailable");
   } else {

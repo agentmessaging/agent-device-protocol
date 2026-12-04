@@ -27,6 +27,10 @@ if(CONFIG_ADP_CAMERA)
   list(APPEND srcs "board_camera.c")
   list(APPEND requires esp32-camera esp_driver_gpio)
 endif()
+if(CONFIG_ADP_EYES)
+  list(APPEND srcs "board_eyes.c")
+  list(APPEND requires esp_driver_uart)
+endif()
 if(CONFIG_ADP_DOCTOR)
   list(APPEND srcs "board_doctor.c" "board_debug.c")
 endif()
@@ -34,7 +38,10 @@ idf_component_register(SRCS ${srcs}
                        INCLUDE_DIRS "."
                        PRIV_REQUIRES ${requires}
                        EMBED_FILES ${embed})
-if(CONFIG_ADP_SPEAKER)
+if(CONFIG_ADP_EYES)
+  # S010 display.video carries up to 1 MiB of MJPEG: about 1.9 MB as a signed frame (in PSRAM)
+  target_compile_definitions(${COMPONENT_LIB} PRIVATE ADP_MAX_FRAME=2100000)
+elseif(CONFIG_ADP_SPEAKER)
   # speaker.play carries up to 384 KiB of WAV: about 1 MiB as a signed frame
   target_compile_definitions(${COMPONENT_LIB} PRIVATE ADP_MAX_FRAME=1100000)
 endif()
