@@ -4,6 +4,7 @@
 // link RX D7 (GPIO12). States: idle, hear, think, talk, sleep, setup. No line for 6 s: sleep.
 // S007 expressions: "EXPR <name> <intensity 0-100> <durationMs, 0 holds it> <look or -> [<emoji or ->]". With an
 // emoji the eyes become that icon. S008 text: "TEXT <fit|ticker|number> <durationMs> <text to the end of the line>".
+// S009: EXPR takes the animation (or -) after the emoji; TEXT is "TEXT <style> <durationMs> <animation or -> <text>".
 // At power-on the eyes show every expression, every icon and each text style once.
 #include <math.h>
 #include <stdlib.h>
@@ -52,10 +53,11 @@ static portMUX_TYPE expr_lock = portMUX_INITIALIZER_UNLOCKED;
 static struct {
   int index, intensity, ms, look;  // look: -1 the eyes choose, else index into LOOKS
   int icon;                        // -1 none, else index into ICONS
+  int anim;                        // -1 the eyes choose, else ANIM_*
   unsigned seq;                    // changes with each new request
 } expr_req;
 static struct {
-  int style, ms;
+  int style, ms, anim;
   char text[TEXT_MAX + 1];
   unsigned seq;
 } text_req;
@@ -150,9 +152,9 @@ static void link_task(void *arg) {
     }
     line[n] = 0;
     n = 0;
-    char name[17], look[8], icon[40] = "-";
+    char name[17], look[8], icon[40] = "-", anim[8] = "-";
     int intensity, ms;
-    if (!strncmp(line, "EXPR ", 5) && sscanf(line + 5, "%16s %d %d %7s %39s", name, &intensity, &ms, look, icon) >= 4) {
+    if (!strncmp(line, "EXPR ", 5) && sscanf(line + 5, "%16s %d %d %7s %39s %7s", name, &intensity, &ms, look, icon, anim) >= 4) {
       int idx = expression_index(name), l = -1, ic = -1;
       for (int i = 0; i < 5; i++)
         if (!strcmp(look, LOOKS[i])) l = i;
@@ -161,6 +163,7 @@ static void link_task(void *arg) {
       if (idx >= 0) {
         portENTER_CRITICAL(&expr_lock);
         expr_req.index = idx, expr_req.intensity = intensity, expr_req.ms = ms, expr_req.look = l, expr_req.icon = ic;
+        expr_req.anim = animation_index(anim);
         expr_req.seq++;
         portEXIT_CRITICAL(&expr_lock);
         ESP_LOGI(TAG, "expression %s", name);
@@ -170,9 +173,10 @@ static void link_task(void *arg) {
     }
     char style[8];
     int at = 0;
-    if (!strncmp(line, "TEXT ", 5) && sscanf(line + 5, "%7s %d %n", style, &ms, &at) == 2 && at && text_style(style) >= 0) {
+    if (!strncmp(line, "TEXT ", 5) && sscanf(line + 5, "%7s %d %7s %n", style, &ms, anim, &at) == 3 && at &&
+        text_style(style) >= 0) {
       portENTER_CRITICAL(&expr_lock);
-      text_req.style = text_style(style), text_req.ms = ms;
+      text_req.style = text_style(style), text_req.ms = ms, text_req.anim = animation_index(anim);
       strncpy(text_req.text, line + 5 + at, TEXT_MAX);
       text_req.text[TEXT_MAX] = 0;
       text_req.seq++;
@@ -213,15 +217,18 @@ void app_main(void) {
   int expr = -1, expr_k = 100, expr_look = -1, expr_icon = -1;
   int64_t expr_until = 0;
   unsigned expr_seen = 0;
-  static const struct { int style; const char *text; int ms; } SHOW_TEXT[] = {
-      {TEXT_NUMBER, "33%", 2000}, {TEXT_FIT, "WHAT!!", 2000}, {TEXT_TICKER, "BREAKING NEWS", 7000}};
-  enum { SHOWCASE_END = EXPRESSIONS + ICON_COUNT + 3 };
+  static const struct { int style; const char *text; int ms, anim; } SHOW_TEXT[] = {
+      {TEXT_NUMBER, "33%", 2500, ANIM_PULSE}, {TEXT_FIT, "WHAT!!", 2500, ANIM_SHAKE}, {TEXT_FIT, "OMG", 2500, ANIM_BOUNCE},
+      {TEXT_TICKER, "BREAKING NEWS", 7000, ANIM_NONE}};
+  enum { SHOWCASE_END = EXPRESSIONS + ICON_COUNT + 4 };
   static text_t text;  // the text shown when text_on
   bool text_on = false;
   int64_t text_until = 0;
   unsigned text_seen = 0;
   int last_shown = -1;
   int64_t icon_since = 0;
+  int expr_anim = -1, text_anim = ANIM_NONE;  // S009: -1 the eyes choose
+  int64_t item_since = 0;                     // when what is shown now started, for its motion
   bool demo = false;  // what is shown comes from the power-on showcase, which plays even without the link
   const int LOVE = expression_index("love");
   int heart = -1;
@@ -272,6 +279,7 @@ void app_main(void) {
     portENTER_CRITICAL(&expr_lock);
     bool fresh = expr_req.seq != expr_seen;
     int ri = expr_req.index, rk = expr_req.intensity, rms = expr_req.ms, rl = expr_req.look, ric = expr_req.icon;
+    int ran = expr_req.anim, rtan = text_req.anim;
     expr_seen = expr_req.seq;
     bool fresh_text = text_req.seq != text_seen;
     static char req_text[TEXT_MAX + 1];
@@ -282,6 +290,7 @@ void app_main(void) {
     // A new text replaces the expression; a new expression replaces the text. Both end the showcase.
     if (fresh_text) {
       text_set(&text, text_style_req, req_text, now);
+      text_anim = rtan < 0 ? ANIM_NONE : rtan, item_since = now;
       text_on = true, text_until = text_ms ? now + text_ms * 1000LL : 0, expr = -1, showcase = SHOWCASE_END;
       demo = false;
     } else if (text_on && text_until && now > text_until) {
@@ -290,6 +299,7 @@ void app_main(void) {
     if (fresh) text_on = false, demo = false;
     if (fresh) {
       expr = ri, expr_k = rk, expr_look = rl, expr_icon = ric, expr_until = rms ? now + rms * 1000LL : 0;
+      expr_anim = ran, item_since = now;
       showcase = SHOWCASE_END;
     } else if (expr >= 0 && expr_until && now > expr_until) {
       expr = -1;
@@ -298,12 +308,14 @@ void app_main(void) {
       int k = showcase++ - EXPRESSIONS - ICON_COUNT;
       text_set(&text, SHOW_TEXT[k].style, SHOW_TEXT[k].text, now);
       text_on = true, text_until = now + SHOW_TEXT[k].ms * 1000LL, demo = true;
+      text_anim = SHOW_TEXT[k].anim, item_since = now;
     }
     if (!text_on && expr < 0 && showcase < EXPRESSIONS + ICON_COUNT) {  // power-on: every expression 1.2 s, icon 1 s
       bool face = showcase < EXPRESSIONS;
       expr = face ? showcase : 0, expr_icon = face ? -1 : showcase - EXPRESSIONS, expr_k = 100, expr_look = -1;
       expr_until = now + (face ? 1200000 : 1000000);  // an icon long enough to see it move
       showcase++, demo = true;
+      expr_anim = -1, item_since = now;
     }
     if (expr < 0) expr_icon = -1;
     if (expr < 0 && !text_on) demo = false;
@@ -350,15 +362,16 @@ void app_main(void) {
     int shown = expr_icon >= 0 ? expr_icon : expr == LOVE ? heart : -1;  // love is the ❤️ emoji
     if (shown != last_shown) icon_since = now, last_shown = shown;  // the motion starts when the icon appears
     bool icon = expr >= 0 && shown >= 0 && s != HEAR;  // the listening sign comes first
+    // S009: what is shown moves as the controller asked; else an icon as suits it, eyes and text stay still
+    int kind = texting ? text_anim : expr < 0 || s == HEAR ? ANIM_NONE : expr_anim >= 0 ? expr_anim
+               : icon ? icon_animation(ICONS[shown].name) : ANIM_NONE;
+    motion_t motion;
+    animation_at(kind, (int)((now - (icon && expr_anim < 0 && !texting ? icon_since : item_since)) / 1000), &motion);
     for (int i = 0; i < 2; i++) {
       e[i].overlay = texting ? text_pixel : NULL, e[i].overlay_ctx = &text, e[i].eye = i == LEFT ? 0 : 1;
       e[i].icon = icon ? ICONS[shown].px : NULL;
       e[i].icon_palette = icon ? ICONS[shown].palette : NULL;
-      if (icon) {
-        motion_t m;
-        icon_motion(ICONS[shown].name, (int)((now - icon_since) / 1000), &m);
-        e[i].icon_dx = m.dx, e[i].icon_dy = m.dy, e[i].icon_scale = m.scale, e[i].icon_fade = m.fade;
-      }
+      e[i].move_dx = motion.dx, e[i].move_dy = motion.dy, e[i].move_scale = motion.scale, e[i].move_fade = motion.fade;
       bool blink = !icon && blink_frames > 0 && g[i].shape == EYE_ROUND && g[i].open > 0.2f;
       e[i].look_x = approach(e[i].look_x, tx, 0.35f);
       e[i].look_y = approach(e[i].look_y, ty, 0.35f);

@@ -32,12 +32,17 @@ typedef struct {
   int (*show_text)(const char *text, void *user);
   // S008 display.text with styles, in place of show_text when set: the styles it draws (text_styles), its own text
   // bound in bytes (text_max, at most 4096) and durationMs. style is "fit" and duration_ms 4000 when not given.
-  int (*show_styled)(const char *text, const char *style, int duration_ms, void *user);
+  int (*show_styled)(const char *text, const char *style, int duration_ms, const char *animation, void *user);
   const char *const *text_styles;
   int text_style_count, text_max;
+  // S009: the animations the face draws, advertised on display.expression and styled display.text; none when 0
+  const char *const *animations;
+  int animation_count;
   // S007 display.expression, advertised only when set, with every name in adp_expressions: the owner's grant.
   // intensity 0..1, duration_ms 0..600000 (0 holds it), look and icon "" when not given. Returns 0 when shown.
-  int (*express)(const char *name, float intensity, int duration_ms, const char *look, const char *icon, void *user);
+  // animation "" when not given (S009)
+  int (*express)(const char *name, float intensity, int duration_ms, const char *look, const char *icon,
+                 const char *animation, void *user);
   // S007 icons: the emoji (UTF-8) the face can become, advertised as the enum of icon; none when icon_count is 0
   const char *const *icons;
   int icon_count;

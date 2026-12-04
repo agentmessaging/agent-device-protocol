@@ -13,8 +13,7 @@ typedef struct {
   uint16_t color, white, rim;
   const uint8_t *icon;
   const uint16_t *icon_palette;
-  int icon_dx, icon_dy, icon_scale;
-  uint16_t faded[16];
+  int move_dx, move_dy, move_scale, move_fade;
   uint16_t (*overlay)(const void *ctx, int eye, int x, int y);
   const void *overlay_ctx;
   int eye;
@@ -30,12 +29,8 @@ static void prepare(const eye_look_t *e, prep_t *p) {
   p->lower = (int)(e->lower * e->iris * 1.4f);
   p->color = e->color, p->white = eye_rgb(255, 255, 255), p->rim = eye_rgb(20, 20, 30);
   p->icon = e->icon, p->icon_palette = e->icon_palette;
-  p->icon_dx = e->icon_dx, p->icon_dy = e->icon_dy, p->icon_scale = e->icon_scale > 0 ? e->icon_scale : 32;
-  int fade = e->icon_fade > 0 ? e->icon_fade : 256;
-  for (int i = 0; p->icon && i < 16; i++) {  // the palette at this brightness
-    uint16_t v = (uint16_t)((e->icon_palette[i] << 8) | (e->icon_palette[i] >> 8));
-    p->faded[i] = eye_rgb(((v >> 11) << 3) * fade >> 8, (((v >> 5) & 63) << 2) * fade >> 8, ((v & 31) << 3) * fade >> 8);
-  }
+  p->move_dx = e->move_dx, p->move_dy = e->move_dy, p->move_scale = e->move_scale > 0 ? e->move_scale : 32;
+  p->move_fade = e->move_fade > 0 && e->move_fade < 256 ? e->move_fade : 256;
   p->overlay = e->overlay, p->overlay_ctx = e->overlay_ctx, p->eye = e->eye;
 }
 
@@ -43,13 +38,9 @@ static void prepare(const eye_look_t *e, prep_t *p) {
 static uint16_t pixel(const prep_t *p, int x, int y) {
   const int ir = p->ir;
   if (p->overlay) return p->overlay(p->overlay_ctx, p->eye, x, y);
-  if (p->icon) {  // 120 x 120, two pixels a byte (left in the high nibble), scale/16 screen pixels each, moved
-    int ix = 60 + (x - EYE_W / 2 - p->icon_dx) * 16 / p->icon_scale, iy = 60 + (y - EYE_H / 2 - p->icon_dy) * 16 / p->icon_scale;
-    if (x - EYE_W / 2 - p->icon_dx < 0) ix--;  // division rounds towards zero; keep the left half from doubling
-    if (y - EYE_H / 2 - p->icon_dy < 0) iy--;
-    if (ix < 0 || ix >= 120 || iy < 0 || iy >= 120) return 0;
-    int i = iy * 120 + ix;
-    return p->faded[i & 1 ? p->icon[i >> 1] & 15 : p->icon[i >> 1] >> 4];
+  if (p->icon) {  // 120 x 120, two pixels a byte (left in the high nibble), drawn twice as big
+    int i = (y >> 1) * (EYE_W / 2) + (x >> 1);
+    return p->icon_palette[i & 1 ? p->icon[i >> 1] & 15 : p->icon[i >> 1] >> 4];
   }
   if (p->closed) {  // closed (asleep, or mid-blink): one solid line across the whole eye
     int ex = x - EYE_W / 2;
@@ -79,6 +70,23 @@ static void upright(eye_mount_t mount, int xp, int yp, int *x, int *y) {
   else if (mount == EYE_HEADER_LEFT) *x = EYE_W - 1 - yp, *y = EYE_H - 1 - xp;
 }
 
+// S009: the picture moved by (dx, dy), scaled about its centre and faded
+static int unscale(int v, int c, int d, int k) {  // the source coordinate of v, rounding down
+  int r = (v - c - d) * 32;
+  return c + (r >= 0 ? r / k : -((-r + k - 1) / k));
+}
+
+static uint16_t moved(const prep_t *p, int x, int y) {
+  int sx = p->move_scale == 32 ? x - p->move_dx : unscale(x, EYE_W / 2, p->move_dx, p->move_scale);
+  int sy = p->move_scale == 32 ? y - p->move_dy : unscale(y, EYE_H / 2, p->move_dy, p->move_scale);
+  if (sx < 0 || sx >= EYE_W || sy < 0 || sy >= EYE_H) return 0;
+  uint16_t c = pixel(p, sx, sy);
+  if (p->move_fade == 256 || !c) return c;
+  uint16_t v = (uint16_t)((c << 8) | (c >> 8));
+  int f = p->move_fade;
+  return eye_rgb(((v >> 11) << 3) * f >> 8, (((v >> 5) & 63) << 2) * f >> 8, ((v & 31) << 3) * f >> 8);
+}
+
 void eye_draw_rows(const eye_look_t *e, eye_mount_t mount, int y0, int rows, uint16_t *out) {
   prep_t pr;
   prepare(e, &pr);
@@ -87,7 +95,7 @@ void eye_draw_rows(const eye_look_t *e, eye_mount_t mount, int y0, int rows, uin
     for (int xp = 0; xp < EYE_W; xp++) {
       int x, y;
       upright(mount, xp, yp, &x, &y);
-      p[xp] = pixel(&pr, x, y);
+      p[xp] = moved(&pr, x, y);
     }
   }
 }
@@ -105,7 +113,7 @@ void eye_draw_band(const eye_look_t *e, eye_mount_t mount, int y0, int rows, uin
     for (int xp = x0; xp < x0 + w; xp++) {
       int x, y;
       upright(mount, xp, yp, &x, &y);
-      out[(yp - ty) * w + (xp - x0)] = pixel(&pr, x, y);
+      out[(yp - ty) * w + (xp - x0)] = moved(&pr, x, y);
     }
   rect[0] = x0, rect[1] = ty, rect[2] = x0 + w, rect[3] = ty + h;
 }

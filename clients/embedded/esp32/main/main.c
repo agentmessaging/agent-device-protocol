@@ -272,6 +272,7 @@ void app_main(void) {
   adp.icons = adp_eyes_icons, adp.icon_count = adp_eyes_icon_count;
   adp.show_styled = adp_eyes_text;  // S008: the eyes are a screen for a moment
   adp.text_styles = adp_eyes_text_styles, adp.text_style_count = 3, adp.text_max = 200;
+  adp.animations = adp_eyes_animations, adp.animation_count = 7;  // S009
 #endif
 #if CONFIG_ADP_CAMERA
   if (!adp.secure)

@@ -251,16 +251,17 @@ test("the C core offers display.expression with every name and passes it on (S00
   const { icon, ...rest } = reg.capabilityDefinitions["display.expression"].args.properties;
   assert.deepEqual(icon, { type: "string", maxLength: 32, enum: ["🍕", "❤️"] });
   assert.deepEqual({ ...reg.capabilityDefinitions["display.expression"], args: { ...reg.capabilityDefinitions["display.expression"].args, properties: { ...rest, icon: { type: "string", maxLength: 32 } } } },
-    builtinCapabilities["display.expression"]);
+    builtinCapabilities["display.expression"]);  // S009: the animation list is the protocol's whole list
   assert.equal(reg.permissions["display.expression"], true);
   const express = (args) => exchange(s.endpoint, s.owner, s.deviceKey, { type: "invoke", capability: "display.expression", args }, "result");
   assert.deepEqual((await express({ expression: "love", durationMs: 3000 })).value, { shown: true });
   assert.deepEqual((await express({ expression: "wink", intensity: 0.5, durationMs: 0, look: "left" })).value, { shown: true });
   assert.deepEqual((await express({ expression: "excited", icon: "🍕" })).value, { shown: true });
+  assert.deepEqual((await express({ expression: "love", icon: "❤️", animation: "pulse" })).value, { shown: true });
   for (const bad of [{}, { expression: "furious" }, { expression: "happy", intensity: 2 }, { expression: "happy", durationMs: 1.5 },
-    { expression: "happy", look: "behind" }, { expression: "happy", picture: "x" }, { expression: "happy", icon: "🍔" }, { expression: "happy", icon: 1 }])
+    { expression: "happy", look: "behind" }, { expression: "happy", picture: "x" }, { expression: "happy", icon: "🍔" }, { expression: "happy", icon: 1 }, { expression: "happy", animation: "spin" }])
     assert.equal((await express(bad)).error, "invalid_arguments", JSON.stringify(bad));
-  assert.deepEqual(s.shown, ["EXPR love 100 3000 - -", "EXPR wink 50 0 left -", "EXPR excited 100 4000 - 🍕"]);
+  assert.deepEqual(s.shown, ["EXPR love 100 3000 - - -", "EXPR wink 50 0 left - -", "EXPR excited 100 4000 - 🍕 -", "EXPR love 100 4000 - ❤️ pulse"]);
 });
 
 test("the C core offers display.text styles and its own bound, and passes the style on (S008)", { skip }, async (t) => {
@@ -272,12 +273,14 @@ test("the C core offers display.text styles and its own bound, and passes the st
   assert.deepEqual(def.args.properties.style.enum, ["fit", "ticker", "number"]);
   assert.equal(def.args.properties.text.maxLength, 200);
   assert.deepEqual(def.args.required, ["text"]);
+  assert.deepEqual(def.args.properties.animation.enum, ["none", "pulse", "bounce", "fade", "shake", "float", "rise"]);
   const show = (args) => exchange(s.endpoint, s.owner, s.deviceKey, { type: "invoke", capability: "display.text", args }, "result");
   assert.deepEqual((await show({ text: "33%", style: "number", durationMs: 2000 })).value, { shown: true });
   assert.deepEqual((await show({ text: "WHAT!!" })).value, { shown: true });
-  for (const bad of [{ text: "x".repeat(201) }, { text: "hi", style: "marquee" }, { text: "hi", durationMs: -1 }, { text: "hi", font: "x" }])
+  assert.deepEqual((await show({ text: "OMG", animation: "bounce" })).value, { shown: true });
+  for (const bad of [{ text: "x".repeat(201) }, { text: "hi", style: "marquee" }, { text: "hi", durationMs: -1 }, { text: "hi", font: "x" }, { text: "hi", animation: "spin" }])
     assert.equal((await show(bad)).error, "invalid_arguments", JSON.stringify(bad));
-  assert.deepEqual(s.shown, ["TEXT number 2000 33%", "TEXT fit 4000 WHAT!!"]);
+  assert.deepEqual(s.shown, ["TEXT number 2000 - 33%", "TEXT fit 4000 - WHAT!!", "TEXT fit 4000 bounce OMG"]);
 });
 
 test("the C core stores Wi-Fi networks through /v1/secure and never answers with a password (S005)", { skip }, async (t) => {

@@ -5,6 +5,10 @@
 
 int main(void) {
   motion_t m;
+#define icon_motion(e, ms, m) animation_at(icon_animation(e), ms, m)
+  assert(animation_index("bounce") == ANIM_BOUNCE && animation_index("spin") == -1);
+  animation_at(ANIM_NONE, 100, &m);  // none: still, full size, not even popping in
+  assert(m.dx == 0 && m.dy == 0 && m.scale == 32 && m.fade == 256);
   icon_motion("\xf0\x9f\x8e\x81", 0, &m);  // 🎁 pops in at half size
   assert(m.scale <= 16);
   icon_motion("\xf0\x9f\x8e\x81", 400 + 800, &m);  // and is at the top of its jump halfway through one

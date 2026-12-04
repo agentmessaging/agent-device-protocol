@@ -65,11 +65,14 @@ const char *const adp_eyes_icons[] = {
 };
 const int adp_eyes_icon_count = sizeof adp_eyes_icons / sizeof *adp_eyes_icons;
 
-int adp_eyes_express(const char *name, float intensity, int duration_ms, const char *look, const char *icon, void *user) {
+const char *const adp_eyes_animations[7] = {"none", "pulse", "bounce", "fade", "shake", "float", "rise"};
+
+int adp_eyes_express(const char *name, float intensity, int duration_ms, const char *look, const char *icon,
+                     const char *animation, void *user) {
   if (!started) return -1;
-  char line[96];  // the eyes board reads lines of up to 95 bytes; an icon is at most 32
-  int n = snprintf(line, sizeof line, "EXPR %s %d %d %s %s\n", name, (int)(intensity * 100 + 0.5f), duration_ms,
-                   *look ? look : "-", *icon ? icon : "-");
+  char line[112];  // the eyes board reads lines of up to 231 bytes; an icon is at most 32
+  int n = snprintf(line, sizeof line, "EXPR %s %d %d %s %s %s\n", name, (int)(intensity * 100 + 0.5f), duration_ms,
+                   *look ? look : "-", *icon ? icon : "-", *animation ? animation : "-");
   uart_write_bytes(PORT, line, n);  // the driver serialises this with the state lines
   ESP_LOGI(TAG, "expression %s", name);
   return 0;
@@ -88,10 +91,10 @@ void adp_eyes_hearing(bool on, bool spoke) {
 
 const char *const adp_eyes_text_styles[3] = {"fit", "ticker", "number"};
 
-int adp_eyes_text(const char *text, const char *style, int duration_ms, void *user) {
+int adp_eyes_text(const char *text, const char *style, int duration_ms, const char *animation, void *user) {
   if (!started) return -1;
   char line[240];  // the eyes board reads lines of up to 231 bytes: the text is at most 200
-  int n = snprintf(line, sizeof line, "TEXT %s %d %s", style, duration_ms, text);
+  int n = snprintf(line, sizeof line, "TEXT %s %d %s %s", style, duration_ms, *animation ? animation : "-", text);
   if (n < 0 || n >= (int)sizeof line - 1) return -1;
   for (int i = 0; i < n; i++)
     if (line[i] == '\n' || line[i] == '\r') line[i] = ' ';  // one line on the link

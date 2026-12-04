@@ -2,7 +2,15 @@
 
 #include <string.h>
 
-enum { FLOAT, BEAT, BOUNCE, TWINKLE, SHAKE, RISE };
+enum { FLOAT = ANIM_FLOAT, BEAT = ANIM_PULSE, BOUNCE = ANIM_BOUNCE, TWINKLE = ANIM_FADE, SHAKE = ANIM_SHAKE, RISE = ANIM_RISE };
+
+const char *const animation_names[ANIMATIONS] = {"none", "pulse", "bounce", "fade", "shake", "float", "rise"};
+
+int animation_index(const char *name) {
+  for (int i = 0; i < ANIMATIONS; i++)
+    if (!strcmp(animation_names[i], name)) return i;
+  return -1;
+}
 
 // Emoji (UTF-8) by motion; any other floats gently
 static const struct {
@@ -46,12 +54,16 @@ static int tri(int ms, int period) {
   return p < 1000 ? p : 2000 - p;
 }
 
-void icon_motion(const char *emoji, int ms, motion_t *m) {
-  int kind = FLOAT;
+int icon_animation(const char *emoji) {
   for (unsigned i = 0; i < sizeof KINDS / sizeof *KINDS; i++)
-    if (!strcmp(KINDS[i].emoji, emoji)) kind = KINDS[i].kind;
+    if (!strcmp(KINDS[i].emoji, emoji)) return KINDS[i].kind;
+  return FLOAT;
+}
+
+void animation_at(int kind, int ms, motion_t *m) {
   *m = (motion_t){0, 0, 32, 256};
   switch (kind) {
+    case ANIM_NONE: return;
     case BEAT: {  // two quick beats a second, and a slow fade in and out
       int p = ms % 1000;
       m->scale = p < 150 || (p >= 280 && p < 430) ? 37 : 32;
@@ -64,7 +76,7 @@ void icon_motion(const char *emoji, int ms, motion_t *m) {
       if (p < 60 || p > 740) m->scale = 30;
       break;
     }
-    case TWINKLE: m->fade = 110 + tri(ms, 900) * 146 / 1000; m->scale = 31 + tri(ms, 900) * 2 / 1000; break;
+    case TWINKLE: m->fade = 70 + tri(ms, 1200) * 186 / 1000; break;
     case SHAKE: m->dx = (ms / 200) % 2 ? 7 : -7; break;
     case RISE: m->dy = 20 - tri(ms, 3000) * 40 / 1000; m->dx = -m->dy / 3; break;
     default: m->dy = tri(ms, 2400) * 14 / 1000 - 7;  // float

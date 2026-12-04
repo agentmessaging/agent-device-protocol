@@ -75,16 +75,19 @@ static int64_t now_ms(void) {
 
 static const char *const host_icons[] = {"\xf0\x9f\x8d\x95", "\xe2\x9d\xa4\xef\xb8\x8f"};  // 🍕 ❤️
 
-static int express(const char *name, float intensity, int duration_ms, const char *look, const char *icon, void *user) {
-  fprintf(stderr, "EXPR %s %d %d %s %s\n", name, (int)(intensity * 100 + 0.5f), duration_ms, *look ? look : "-",
-          *icon ? icon : "-");
+static const char *const host_animations[] = {"none", "pulse", "bounce", "fade", "shake", "float", "rise"};
+
+static int express(const char *name, float intensity, int duration_ms, const char *look, const char *icon,
+                   const char *animation, void *user) {
+  fprintf(stderr, "EXPR %s %d %d %s %s %s\n", name, (int)(intensity * 100 + 0.5f), duration_ms, *look ? look : "-",
+          *icon ? icon : "-", *animation ? animation : "-");
   return 0;
 }
 
 static const char *const host_styles[] = {"fit", "ticker", "number"};
 
-static int styled(const char *text, const char *style, int duration_ms, void *user) {
-  fprintf(stderr, "TEXT %s %d %s\n", style, duration_ms, text);
+static int styled(const char *text, const char *style, int duration_ms, const char *animation, void *user) {
+  fprintf(stderr, "TEXT %s %d %s %s\n", style, duration_ms, *animation ? animation : "-", text);
   return 0;
 }
 
@@ -149,6 +152,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[i], "camera")) adp.snapshot = snapshot;
     if (!strcmp(argv[i], "styled")) adp.show_styled = styled, adp.text_styles = host_styles, adp.text_style_count = 3, adp.text_max = 200;
     if (!strcmp(argv[i], "expression")) adp.express = express, adp.icons = host_icons, adp.icon_count = 2;
+    if (!strcmp(argv[i], "expression") || !strcmp(argv[i], "styled")) adp.animations = host_animations, adp.animation_count = 7;
     if (!strcmp(argv[i], "secure")) adp.secure = true;
     if (!strcmp(argv[i], "speaker")) adp.play = play;
     if (!strcmp(argv[i], "microphone")) adp.microphone = true;

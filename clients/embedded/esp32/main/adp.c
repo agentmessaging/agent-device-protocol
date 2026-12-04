@@ -209,6 +209,19 @@ static int index_of(const char *const *list, int n, const char *v) {
   return -1;
 }
 
+// S009: the device's animations as the enum of animation, when it has any
+static void add_animation(const adp_t *adp, cJSON *d) {
+  if (adp->animation_count <= 0) return;
+  cJSON *p = cJSON_AddObjectToObject(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(d, "args"), "properties"), "animation");
+  cJSON_AddStringToObject(p, "type", "string");
+  cJSON_AddItemToObject(p, "enum", cJSON_CreateStringArray(adp->animations, adp->animation_count));
+  cJSON_AddNumberToObject(p, "maxLength", 8);
+}
+
+static bool valid_animation(const adp_t *adp, const cJSON *k) {
+  return cJSON_IsString(k) && index_of(adp->animations, adp->animation_count, k->valuestring) >= 0;
+}
+
 // The same definition as builtinCapabilities["display.expression"] in packages/sdk/capabilities.mjs, with the
 // device's own lists: the expression names and, when it has any, its icons (at most 128)
 static cJSON *expression_definition(const adp_t *adp) {
@@ -225,6 +238,7 @@ static cJSON *expression_definition(const adp_t *adp) {
   if (adp->icon_count > 0)
     cJSON_AddItemToObject(cJSON_GetObjectItemCaseSensitive(props, "icon"), "enum",
                           cJSON_CreateStringArray(adp->icons, adp->icon_count > 128 ? 128 : adp->icon_count));
+  add_animation(adp, d);
   return d;
 }
 
@@ -244,6 +258,8 @@ static bool valid_expression(const adp_t *adp, const cJSON *args) {
     } else if (!strcmp(k->string, "icon")) {
       if (!cJSON_IsString(k) || index_of(adp->icons, adp->icon_count > 128 ? 128 : adp->icon_count, k->valuestring) < 0)
         return false;
+    } else if (!strcmp(k->string, "animation")) {
+      if (!valid_animation(adp, k)) return false;
     } else {
       return false;
     }
@@ -262,6 +278,7 @@ static cJSON *styled_definition(const adp_t *adp) {
   cJSON_AddNumberToObject(cJSON_GetObjectItemCaseSensitive(props, "text"), "maxLength", adp->text_max);
   cJSON_AddItemToObject(cJSON_GetObjectItemCaseSensitive(props, "style"), "enum",
                         cJSON_CreateStringArray(adp->text_styles, adp->text_style_count));
+  add_animation(adp, d);
   return d;
 }
 
@@ -276,6 +293,8 @@ static bool valid_styled(const adp_t *adp, const cJSON *args) {
     } else if (!strcmp(k->string, "durationMs")) {
       if (!cJSON_IsNumber(k) || k->valuedouble != (double)(int)k->valuedouble || k->valuedouble < 0 || k->valuedouble > 600000)
         return false;
+    } else if (!strcmp(k->string, "animation")) {
+      if (!valid_animation(adp, k)) return false;
     } else {
       return false;
     }
@@ -500,7 +519,7 @@ static cJSON *invoke(adp_t *adp, const cJSON *msg, cJSON *r) {
                 *icon = field(args, "icon");
     int rc = adp->express(field(args, "expression")->valuestring, in ? (float)in->valuedouble : 1.0f,
                           ms ? (int)ms->valuedouble : 4000, look ? look->valuestring : "", icon ? icon->valuestring : "",
-                          adp->user);
+                          field(args, "animation") ? field(args, "animation")->valuestring : "", adp->user);
     cJSON_AddTrueToObject(r, "ok");
     cJSON_AddBoolToObject(cJSON_AddObjectToObject(r, "value"), "shown", rc == 0);
   } else if (!strncmp(cap->valuestring, "network.", 8)) {
@@ -508,6 +527,7 @@ static cJSON *invoke(adp_t *adp, const cJSON *msg, cJSON *r) {
   } else if (adp->show_styled ? adp->show_styled(field(args, "text")->valuestring,
                                                   field(args, "style") ? field(args, "style")->valuestring : "fit",
                                                   field(args, "durationMs") ? (int)field(args, "durationMs")->valuedouble : 4000,
+                                                  field(args, "animation") ? field(args, "animation")->valuestring : "",
                                                   adp->user)
                               : adp->show_text(field(args, "text")->valuestring, adp->user)) {
     cJSON_AddFalseToObject(r, "ok");
