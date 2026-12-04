@@ -48,6 +48,20 @@ test("a name the device did not advertise is refused; no valid list leaves it to
   assert.doesNotThrow(() => checkExpression(odd, { expression: "love" }));
 });
 
+test("an icon is one emoji the device lists; a device that lists none shows none", () => {
+  const offered = {
+    args: { ...args, properties: { ...args.properties, icon: { type: "string", maxLength: 32, enum: ["🍕", "❤️", "✈️"] } } },
+  };
+  assert.doesNotThrow(() => validateArguments(args, { expression: "excited", icon: "🍕" }));
+  assert.doesNotThrow(() => checkExpression(offered, { expression: "excited", icon: "🍕" }));
+  assert.doesNotThrow(() => checkExpression(offered, { expression: "love", icon: "❤️" }));
+  assert.throws(() => checkExpression(offered, { expression: "happy", icon: "🍔" }), /not offered/);
+  for (const bad of ["pizza", "🍕🍕", "", "<b>"])
+    assert.throws(() => checkExpression(offered, { expression: "happy", icon: bad }), /not an emoji/, bad);
+  assert.throws(() => checkExpression({ args }, { expression: "happy", icon: "🍕" }), /not offered/);
+  assert.doesNotThrow(() => checkExpression(undefined, { expression: "happy", icon: "🍕" }));
+});
+
 test("device_express sends only the given fields, and refuses names the device does not show", async () => {
   const sent = [];
   const definition = {
@@ -77,6 +91,11 @@ test("device_express sends only the given fields, and refuses names the device d
   assert.deepEqual(sent, [
     { type: "invoke", capability: "display.expression", args: { expression: "love", durationMs: 3000 } },
   ]);
+  definition.args.properties.icon = { type: "string", maxLength: 32, enum: ["❤️"] };
+  await executeTool("device_express", { device: "toy", expression: "love", icon: "❤️" }, undefined, deps);
+  assert.deepEqual(sent[1].args, { expression: "love", icon: "❤️" });
+  await assert.rejects(executeTool("device_express", { device: "toy", expression: "love", icon: "🍕" }, undefined, deps), /not offered/);
+  sent.length = 1;
   await assert.rejects(
     executeTool("device_express", { device: "toy", expression: "angry" }, undefined, deps),
     /not offered/,
