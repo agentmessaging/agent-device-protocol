@@ -505,3 +505,11 @@ test("validSpeaker refuses extra fields, control characters and bad confidence",
   assert.equal(validSpeaker({ ...ok, confidence: Number.NaN }), false);
   assert.equal(validSpeaker({ ...ok, confidence: -0.1 }), false);
 });
+
+test("the hub takes a request as large as a packet (an S010 clip), and refuses a larger one", async (t) => {
+  const s = await setup(t);
+  const url = s.origin + "/v1/devices/" + s.device.key + "/request";
+  const post = (n) => fetch(url, { method: "POST", body: JSON.stringify({ x: "a".repeat(n) }) });
+  assert.notEqual((await post(1900000)).status, 413);
+  assert.equal((await post(2300000)).status, 413);
+});
