@@ -28,6 +28,7 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_attr.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -49,6 +50,7 @@ enum { LEFT = 1 };
 #define SPI_HZ (20 * 1000 * 1000)  // jumper wires: 40 MHz can garble the picture
 
 static const char *TAG = "eyes";
+static RTC_NOINIT_ATTR uint32_t restarts;  // since power-on: kept through a restart
 static esp_lcd_panel_handle_t panel[2];
 static SemaphoreHandle_t done;
 static volatile int state;  // index into STATES
@@ -286,18 +288,31 @@ void app_main(void) {
   bool burning = false;
   int showcase = 0;  // the next step of the power-on showcase: the expressions, then the icons
   int which = 0;
-  // A restart that was not a power-on (a brownout, a crash): one magenta screen, so it shows without a computer
+  // A restart that was not a power-on says why on the screens for 3 s, so it shows without a computer: POWER (the
+  // supply dipped), CRASH (a fault or a watchdog) or RESTART, with how many since power-on
   esp_reset_reason_t why = esp_reset_reason();
-  if (why != ESP_RST_POWERON && why != ESP_RST_USB && why != ESP_RST_SW) {
-    ESP_LOGW(TAG, "restarted, reason %d", why);
-    for (int i = 0; i < 2; i++)
+  if (why == ESP_RST_POWERON || why == ESP_RST_USB) restarts = 0;
+  else if (why != ESP_RST_SW) {
+    restarts++;
+    const char *what = why == ESP_RST_BROWNOUT ? "POWER" : why == ESP_RST_PANIC || why == ESP_RST_INT_WDT ||
+                       why == ESP_RST_TASK_WDT || why == ESP_RST_WDT ? "CRASH" : "RESTART";
+    char words[24];
+    snprintf(words, sizeof words, "%s x%u", what, (unsigned)restarts);
+    ESP_LOGW(TAG, "restarted, reason %d: %s", why, words);
+    static text_t say;
+    text_set(&say, TEXT_FIT, words, 0);
+    text_frame(&say, 0);
+    for (int i = 0; i < 2; i++) {
+      eye_look_t blank = {.color = eye_rgb(255, 140, 0), .overlay = text_pixel, .overlay_ctx = &say, .eye = i == LEFT ? 0 : 1};
       for (int y = 0; y < EYE_H; y += BAND) {
+        int r[4];
         wait_sent();
-        for (int k = 0; k < EYE_W * BAND; k++) buf[which][k] = eye_rgb(255, 0, 255);
-        esp_lcd_panel_draw_bitmap(panel[i], 0, y, EYE_W, y + BAND, buf[which]);
+        eye_draw_band(&blank, MOUNT[i], y, BAND, buf[which], r);
+        esp_lcd_panel_draw_bitmap(panel[i], r[0], r[1], r[2], r[3], buf[which]);
         which ^= 1;
       }
-    vTaskDelay(pdMS_TO_TICKS(1500));
+    }
+    vTaskDelay(pdMS_TO_TICKS(3000));
   }
   // Start-up check: each eye red, green, blue, so a display that shows nothing is a wiring fault, not the picture
   const uint16_t test[3] = {eye_rgb(255, 0, 0), eye_rgb(0, 255, 0), eye_rgb(0, 0, 255)};
