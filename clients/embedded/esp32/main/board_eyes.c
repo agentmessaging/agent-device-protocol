@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "driver/uart.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "adp.h"
@@ -66,7 +67,8 @@ void adp_eyes_init(void) {
   uart_config_t c = {.baud_rate = BAUD, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE,
                      .stop_bits = UART_STOP_BITS_1, .flow_ctrl = UART_HW_FLOWCTRL_DISABLE, .source_clk = UART_SCLK_DEFAULT};
   wlock = xSemaphoreCreateMutex();
-  if (uart_driver_install(PORT, 256, 4096, 0, NULL, 0) || uart_param_config(PORT, &c) ||
+  // Small buffers: internal RAM is short, and the camera needs a 16 KB block of it (2026-12-04)
+  if (uart_driver_install(PORT, 256, 256, 0, NULL, 0) || uart_param_config(PORT, &c) ||
       uart_set_pin(PORT, CONFIG_ADP_EYES_TX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE)) {
     ESP_LOGW(TAG, "The eyes link on GPIO%d did not start", CONFIG_ADP_EYES_TX);
     return;
@@ -147,8 +149,9 @@ typedef struct {
 static QueueHandle_t clips;  // the next clip, waiting
 
 static void play_clip(const clip_t *c) {
-  static size_t at[ADP_MAX_VIDEO_FRAMES + 1];
+  size_t *at = heap_caps_malloc((ADP_MAX_VIDEO_FRAMES + 1) * sizeof *at, MALLOC_CAP_SPIRAM);  // not internal RAM
   int n = 0, last = -1, sent = 0;
+  if (!at) return;
   for (size_t p = 0; p < c->len && n < ADP_MAX_VIDEO_FRAMES; p = adp_mjpeg_next(c->clip, c->len, p)) at[n++] = p;
   at[n] = c->len;
   unsigned gen = cancel;
@@ -166,6 +169,7 @@ static void play_clip(const clip_t *c) {
     if (wait > 0) vTaskDelay(pdMS_TO_TICKS(wait / 1000) + 1);
   }
   ESP_LOGI(TAG, "clip: %d pictures, %d sent", n, sent);
+  free(at);
 }
 
 static void video_task(void *arg) {
