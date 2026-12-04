@@ -63,3 +63,7 @@ Added a "Mobile toy (Bruce)" category to the [backlog](backlog/index.md) after t
 ## [2026-11-23] spec | Mobile toy: networks, public relay, wake phrase pre-roll
 
 Proposed [S005](specs/S005-device-networks.md) (Wi-Fi networks for a device that travels) and [S006](specs/S006-public-relay.md) (connecting through a public relay). Amended [S004](specs/S004-wake-phrase-listening.md): a recording may start up to 500 ms before the detection ([B002](backlog/B002-first-words-after-wake-phrase-lost.md)).
+
+## [2026-12-04] spec | Expressions on a device's face
+
+Proposed [S007](specs/S007-display-expression.md) (`display.expression`: a fixed list of names, a duration and a look direction) and added [F013](backlog/F013-expressive-eyes.md) (expressive eyes for the toy) to the Mobile toy category of the [backlog](backlog/index.md). Prior art read the same day is listed in S007's sources. Documentation only.
