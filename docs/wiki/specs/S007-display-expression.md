@@ -35,18 +35,19 @@ Old controllers do not know the capability and never call it. A device that has 
 
 | Capability | Arguments | Local grant | Activation |
 | --- | --- | --- | --- |
-| display.expression | expression (enum, required); intensity (number 0–1, optional); durationMs (integer 0–600000, optional); look (enum, optional) | display.expression | active |
+| display.expression | expression (enum, required); intensity (number 0–1, optional); durationMs (integer 0–600000, optional); look (enum, optional); icon (one emoji, optional) | display.expression | active |
 
 - `expression` names the expression. The protocol list is: `neutral`, `happy`, `laughing`, `excited`, `love`, `shy`, `wink`, `surprised`, `curious`, `confused`, `skeptical`, `sad`, `scared`, `angry`, `sleepy`, `bored`.
 - A device advertises in its `capabilityDefinitions` only the names it can show, as the enum of `expression`. It always includes `neutral`. A controller sends only advertised names; any other value is `invalid_arguments`, as for every typed capability.
 - `intensity` is how strong the expression is, from 0 (barely) to 1 (full). Default 1. A device that cannot show degrees shows any value above 0 as full.
 - `durationMs` is how long the expression stays. After it, the device changes back to `neutral`. Default 4000. The value 0 keeps the expression until the next call.
 - `look` is where the eyes look: `center`, `left`, `right`, `up` or `down`. Default: the device chooses, and keeps its own small eye movements.
+- `icon` is one Unicode emoji, for strong emphasis: the eyes become the emoji (for example 🍕, ✈️ or ❤️) for `durationMs`, then the device shows `neutral`. It is a fully qualified RGI emoji sequence as Unicode defines it, at most 32 UTF-8 bytes. Unicode names the icons, so this protocol keeps no list of its own. A device advertises the emoji it can draw as the enum of `icon`, at most 128; a device without that enum shows no icons, and a controller sends none to it. `expression` stays required with an icon: it is the feeling the icon carries, for a device that shows anything besides the icon, and for the logs. `intensity` and `look` do not apply to an icon.
 - The device answers `{shown:true}`. It answers `{shown:false}` when it cannot show the expression now (see the order below), and the call is not an error.
 
 ### Each name
 
-The protocol gives the meaning, the device gives the drawing. `love` shows hearts or the device's equivalent. `wink` closes one eye. `laughing` may close the eyes into arcs. `sleepy` half-closes them. A device may draw icons, such as hearts or stars, when the name asks for them; the controller never sends the drawing.
+The protocol gives the meaning, the device gives the drawing. `love` shows hearts or the device's equivalent. With `icon`, the device draws that emoji from its own artwork, for example an open emoji set such as Noto Emoji (Apache 2.0). `wink` closes one eye. `laughing` may close the eyes into arcs. `sleepy` half-closes them. A device may draw icons, such as hearts or stars, when the name asks for them; the controller never sends the drawing.
 
 ### Order with the device's own states
 
@@ -65,7 +66,7 @@ When a person starts to talk, the device may show attention (for example, wide e
 - A controller sends at most 4 calls a second. A device may ignore calls above this rate and answer `{shown:false}`.
 - The grant `display.expression` is local and off by default, like the other outputs. The local stop turns it off and clears the expression. A transfer resets it. An assignment or grant change clears the expression.
 - Expressions are not captures. They need no capture sign.
-- The device never runs controller code, never fetches a resource for an expression, and never accepts a drawing in this call.
+- The device never runs controller code, never fetches a resource for an expression or an icon, and never accepts a drawing in this call. An icon is a name for a drawing the device already has.
 
 ## Acceptance and rollout
 
@@ -80,4 +81,5 @@ Proposed budgets, not measured results:
 
 - The final list of names (16 here). Owner: the project owner. It blocks F013's eyes firmware.
 - Whether `intensity` is needed, or the list alone is enough.
+- Icons (added 2026-12-04, owner request: "the eyes can become the emoticon when trying to do a lot of emphasis"): which emoji a toy draws is the device's choice; the first toy set is about 60 (faces, symbols, food, travel, weather, animals, activities).
 - Whether an S001 avatar package can bring its own clips for these names, so a kiosk avatar shows the same expressions. Owner: S001.
