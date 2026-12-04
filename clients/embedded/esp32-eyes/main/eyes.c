@@ -33,7 +33,7 @@
 #define PIN_LINK_RX 12
 #define BAND 24  // rows per transfer
 // On the toy the displays' pins face the C5: the left eye's header points right, the right eye's left
-static const eye_mount_t MOUNT[2] = {EYE_HEADER_RIGHT, EYE_HEADER_LEFT};
+static const eye_mount_t MOUNT[2] = {EYE_HEADER_LEFT, EYE_HEADER_RIGHT};  // each is the other turned 180°: hearts were upside down
 #define SPI_HZ (20 * 1000 * 1000)  // jumper wires: 40 MHz can garble the picture
 
 static const char *TAG = "eyes";
@@ -67,11 +67,15 @@ static void wait_sent(void) {
   if (!xSemaphoreTake(done, pdMS_TO_TICKS(500))) lost++;
 }
 
+// The reset pulse blanks both screens for a moment (a person sees a blink), so it is used only in the first
+// 30 s, when a screen that powered up late needs it; after that only the commands are sent again.
 static void displays_setup(void) {
-  gpio_set_level(PIN_RST, 0);
-  vTaskDelay(pdMS_TO_TICKS(20));
-  gpio_set_level(PIN_RST, 1);
-  vTaskDelay(pdMS_TO_TICKS(150));
+  if (esp_timer_get_time() < 30000000) {
+    gpio_set_level(PIN_RST, 0);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    gpio_set_level(PIN_RST, 1);
+    vTaskDelay(pdMS_TO_TICKS(150));
+  }
   for (int i = 0; i < 2; i++) {
     esp_lcd_panel_init(panel[i]);
     esp_lcd_panel_invert_color(panel[i], true);
