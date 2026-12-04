@@ -209,21 +209,26 @@ static int index_of(const char *const *list, int n, const char *v) {
   return -1;
 }
 
-// The same definition as builtinCapabilities["display.expression"] in packages/sdk/capabilities.mjs
-static cJSON *expression_definition(void) {
+// The same definition as builtinCapabilities["display.expression"] in packages/sdk/capabilities.mjs, with the
+// device's own lists: the expression names and, when it has any, its icons (at most 128)
+static cJSON *expression_definition(const adp_t *adp) {
   cJSON *d = cJSON_Parse("{\"activation\":\"active\",\"args\":{\"type\":\"object\",\"properties\":{"
                          "\"expression\":{\"type\":\"string\",\"maxLength\":16},"
                          "\"intensity\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1},"
                          "\"durationMs\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":600000},"
-                         "\"look\":{\"type\":\"string\",\"maxLength\":8}},"
+                         "\"look\":{\"type\":\"string\",\"maxLength\":8},"
+                         "\"icon\":{\"type\":\"string\",\"maxLength\":32}},"
                          "\"required\":[\"expression\"],\"additionalProperties\":false}}");
   cJSON *props = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(d, "args"), "properties");
   cJSON_AddItemToObject(cJSON_GetObjectItemCaseSensitive(props, "expression"), "enum", cJSON_CreateStringArray(adp_expressions, 16));
   cJSON_AddItemToObject(cJSON_GetObjectItemCaseSensitive(props, "look"), "enum", cJSON_CreateStringArray(adp_looks, 5));
+  if (adp->icon_count > 0)
+    cJSON_AddItemToObject(cJSON_GetObjectItemCaseSensitive(props, "icon"), "enum",
+                          cJSON_CreateStringArray(adp->icons, adp->icon_count > 128 ? 128 : adp->icon_count));
   return d;
 }
 
-static bool valid_expression(const cJSON *args) {
+static bool valid_expression(const adp_t *adp, const cJSON *args) {
   if (!cJSON_IsObject(args)) return false;
   const cJSON *k;
   cJSON_ArrayForEach(k, args) {
@@ -236,6 +241,9 @@ static bool valid_expression(const cJSON *args) {
         return false;
     } else if (!strcmp(k->string, "look")) {
       if (!cJSON_IsString(k) || index_of(adp_looks, 5, k->valuestring) < 0) return false;
+    } else if (!strcmp(k->string, "icon")) {
+      if (!cJSON_IsString(k) || index_of(adp->icons, adp->icon_count > 128 ? 128 : adp->icon_count, k->valuestring) < 0)
+        return false;
     } else {
       return false;
     }
@@ -262,7 +270,7 @@ static cJSON *registration(adp_t *adp, cJSON *r) {
   }
   if (adp->express) {
     cJSON_AddItemToArray(caps, cJSON_CreateString("display.expression"));
-    cJSON_AddItemToObject(defs, "display.expression", expression_definition());
+    cJSON_AddItemToObject(defs, "display.expression", expression_definition(adp));
     cJSON_AddTrueToObject(perm, "display.expression");
   }
   if (adp->snapshot) {
@@ -308,9 +316,9 @@ static cJSON *registration(adp_t *adp, cJSON *r) {
 }
 
 // The argument checks of validateArguments() for the capabilities this client has. Omitted args mean {}.
-static bool valid_args(const char *capability, const cJSON *args) {
+static bool valid_args(const adp_t *adp, const char *capability, const cJSON *args) {
   bool text_cap = !strcmp(capability, "display.text");
-  if (!strcmp(capability, "display.expression")) return valid_expression(args);
+  if (!strcmp(capability, "display.expression")) return valid_expression(adp, args);
   if (!strcmp(capability, "network.add") || !strcmp(capability, "network.remove")) {
     bool add = capability[8] == 'a';
     const cJSON *ssid = field(args, "ssid"), *pw = field(args, "password");
@@ -442,7 +450,7 @@ static cJSON *invoke(adp_t *adp, const cJSON *msg, cJSON *r) {
   if (!ok) {
     cJSON_AddFalseToObject(r, "ok");
     cJSON_AddStringToObject(r, "error", "denied");
-  } else if (!valid_args(cap->valuestring, args)) {
+  } else if (!valid_args(adp, cap->valuestring, args)) {
     cJSON_AddFalseToObject(r, "ok");
     cJSON_AddStringToObject(r, "error", "invalid_arguments");
   } else if (!strcmp(cap->valuestring, "device.health")) {
@@ -455,9 +463,11 @@ static cJSON *invoke(adp_t *adp, const cJSON *msg, cJSON *r) {
   } else if (!strcmp(cap->valuestring, "speaker.play")) {
     play_result(adp, args, r);
   } else if (!strcmp(cap->valuestring, "display.expression")) {
-    const cJSON *in = field(args, "intensity"), *ms = field(args, "durationMs"), *look = field(args, "look");
+    const cJSON *in = field(args, "intensity"), *ms = field(args, "durationMs"), *look = field(args, "look"),
+                *icon = field(args, "icon");
     int rc = adp->express(field(args, "expression")->valuestring, in ? (float)in->valuedouble : 1.0f,
-                          ms ? (int)ms->valuedouble : 4000, look ? look->valuestring : "", adp->user);
+                          ms ? (int)ms->valuedouble : 4000, look ? look->valuestring : "", icon ? icon->valuestring : "",
+                          adp->user);
     cJSON_AddTrueToObject(r, "ok");
     cJSON_AddBoolToObject(cJSON_AddObjectToObject(r, "value"), "shown", rc == 0);
   } else if (!strncmp(cap->valuestring, "network.", 8)) {

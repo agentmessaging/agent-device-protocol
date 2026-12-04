@@ -248,15 +248,19 @@ test("the C core offers display.expression with every name and passes it on (S00
   await once(s.hub, "connected");
   const reg = await call(s.endpoint, s.owner, s.deviceKey);
   assert.ok(reg.capabilities.includes("display.expression"));
-  assert.deepEqual(reg.capabilityDefinitions["display.expression"], builtinCapabilities["display.expression"]);
+  const { icon, ...rest } = reg.capabilityDefinitions["display.expression"].args.properties;
+  assert.deepEqual(icon, { type: "string", maxLength: 32, enum: ["🍕", "❤️"] });
+  assert.deepEqual({ ...reg.capabilityDefinitions["display.expression"], args: { ...reg.capabilityDefinitions["display.expression"].args, properties: { ...rest, icon: { type: "string", maxLength: 32 } } } },
+    builtinCapabilities["display.expression"]);
   assert.equal(reg.permissions["display.expression"], true);
   const express = (args) => exchange(s.endpoint, s.owner, s.deviceKey, { type: "invoke", capability: "display.expression", args }, "result");
   assert.deepEqual((await express({ expression: "love", durationMs: 3000 })).value, { shown: true });
   assert.deepEqual((await express({ expression: "wink", intensity: 0.5, durationMs: 0, look: "left" })).value, { shown: true });
+  assert.deepEqual((await express({ expression: "excited", icon: "🍕" })).value, { shown: true });
   for (const bad of [{}, { expression: "furious" }, { expression: "happy", intensity: 2 }, { expression: "happy", durationMs: 1.5 },
-    { expression: "happy", look: "behind" }, { expression: "happy", picture: "x" }])
+    { expression: "happy", look: "behind" }, { expression: "happy", picture: "x" }, { expression: "happy", icon: "🍔" }, { expression: "happy", icon: 1 }])
     assert.equal((await express(bad)).error, "invalid_arguments", JSON.stringify(bad));
-  assert.deepEqual(s.shown, ["EXPR love 100 3000 -", "EXPR wink 50 0 left"]);
+  assert.deepEqual(s.shown, ["EXPR love 100 3000 - -", "EXPR wink 50 0 left -", "EXPR excited 100 4000 - 🍕"]);
 });
 
 test("the C core stores Wi-Fi networks through /v1/secure and never answers with a password (S005)", { skip }, async (t) => {

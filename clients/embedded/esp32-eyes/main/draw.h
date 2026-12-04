@@ -16,6 +16,9 @@ typedef struct {
   float lower;           // 0..1 the lower lid raised in a curve (smiling eyes)
   int shape;             // EYE_ROUND, EYE_HEART or EYE_ARC (closed and smiling, like ^)
   int inner;             // +1 when the side towards the other eye is +x in the upright picture, -1 when it is -x
+  // S007 icon: when set, the eye is this 120 x 120 picture drawn twice as big (see icons.h)
+  const uint8_t *icon;
+  const uint16_t *icon_palette;
 } eye_look_t;
 
 enum { EYE_ROUND, EYE_HEART, EYE_ARC };

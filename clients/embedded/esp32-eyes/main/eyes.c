@@ -2,14 +2,15 @@
 // bus, following the "EYES <state>" lines the main board sends on the link. Seeed XIAO ESP32-C5 pins:
 // SCL D8 (GPIO8), SDA D10 (GPIO10), DC D2 (GPIO25), RST D3 (GPIO7), CS D0 (GPIO1) left and D1 (GPIO0) right,
 // link RX D7 (GPIO12). States: idle, hear, think, talk, sleep, setup. No line for 6 s: sleep.
-// S007 expressions: "EXPR <name> <intensity 0-100> <durationMs, 0 holds it> <look or ->". At power-on the eyes
-// show every expression once, so a person can see them all.
+// S007 expressions: "EXPR <name> <intensity 0-100> <durationMs, 0 holds it> <look or -> [<emoji or ->]". With an
+// emoji the eyes become that icon. At power-on the eyes show every expression and every icon once.
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "draw.h"
 #include "expressions.h"
+#include "icons.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "driver/uart.h"
@@ -45,6 +46,7 @@ static const char *STATES[] = {"idle", "hear", "think", "talk", "sleep", "setup"
 static portMUX_TYPE expr_lock = portMUX_INITIALIZER_UNLOCKED;
 static struct {
   int index, intensity, ms, look;  // look: -1 the eyes choose, else index into LOOKS
+  int icon;                        // -1 none, else index into ICONS
   unsigned seq;                    // changes with each new request
 } expr_req;
 static const char *LOOKS[] = {"center", "left", "right", "up", "down"};
@@ -120,7 +122,7 @@ static void link_task(void *arg) {
   if (!err) err = uart_param_config(UART_NUM_1, &c);
   if (!err) err = uart_set_pin(UART_NUM_1, UART_PIN_NO_CHANGE, PIN_LINK_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
   if (err) ESP_LOGE(TAG, "link on GPIO%d did not start: %s", PIN_LINK_RX, esp_err_to_name(err));
-  char line[48];
+  char line[96];
   int n = 0, bytes = 0, lines = 0, other = 0;
   int64_t told = esp_timer_get_time();
   for (;;) {
@@ -138,15 +140,18 @@ static void link_task(void *arg) {
     }
     line[n] = 0;
     n = 0;
-    char name[17], look[8];
+    char name[17], look[8], icon[40] = "-";
     int intensity, ms;
-    if (!strncmp(line, "EXPR ", 5) && sscanf(line + 5, "%16s %d %d %7s", name, &intensity, &ms, look) == 4) {
-      int idx = expression_index(name), l = -1;
+    if (!strncmp(line, "EXPR ", 5) && sscanf(line + 5, "%16s %d %d %7s %39s", name, &intensity, &ms, look, icon) >= 4) {
+      int idx = expression_index(name), l = -1, ic = -1;
       for (int i = 0; i < 5; i++)
         if (!strcmp(look, LOOKS[i])) l = i;
+      for (int i = 0; i < ICON_COUNT; i++)
+        if (!strcmp(icon, ICONS[i].name)) ic = i;
       if (idx >= 0) {
         portENTER_CRITICAL(&expr_lock);
-        expr_req.index = idx, expr_req.intensity = intensity, expr_req.ms = ms, expr_req.look = l, expr_req.seq++;
+        expr_req.index = idx, expr_req.intensity = intensity, expr_req.ms = ms, expr_req.look = l, expr_req.icon = ic;
+        expr_req.seq++;
         portEXIT_CRITICAL(&expr_lock);
         ESP_LOGI(TAG, "expression %s", name);
       }
@@ -181,10 +186,11 @@ void app_main(void) {
   int64_t next_look = 0, next_blink = 0;
   int blink_frames = 0;
   // The expression shown: index, intensity, until when (0 holds it), where the eyes look (-1 they choose)
-  int expr = -1, expr_k = 100, expr_look = -1;
+  int expr = -1, expr_k = 100, expr_look = -1, expr_icon = -1;
   int64_t expr_until = 0;
   unsigned expr_seen = 0;
-  int showcase = 0;  // the next expression of the power-on showcase; EXPRESSIONS when it is over
+  enum { SHOWCASE_END = EXPRESSIONS + ICON_COUNT };
+  int showcase = 0;  // the next step of the power-on showcase: the expressions, then the icons
   int which = 0;
   // A restart that was not a power-on (a brownout, a crash): one magenta screen, so it shows without a computer
   esp_reset_reason_t why = esp_reset_reason();
@@ -228,19 +234,24 @@ void app_main(void) {
     // A new expression from the link replaces the current one, and ends the showcase
     portENTER_CRITICAL(&expr_lock);
     bool fresh = expr_req.seq != expr_seen;
-    int ri = expr_req.index, rk = expr_req.intensity, rms = expr_req.ms, rl = expr_req.look;
+    int ri = expr_req.index, rk = expr_req.intensity, rms = expr_req.ms, rl = expr_req.look, ric = expr_req.icon;
     expr_seen = expr_req.seq;
     portEXIT_CRITICAL(&expr_lock);
     if (fresh) {
-      expr = ri, expr_k = rk, expr_look = rl, expr_until = rms ? now + rms * 1000LL : 0, showcase = EXPRESSIONS;
+      expr = ri, expr_k = rk, expr_look = rl, expr_icon = ric, expr_until = rms ? now + rms * 1000LL : 0;
+      showcase = SHOWCASE_END;
     } else if (expr >= 0 && expr_until && now > expr_until) {
       expr = -1;
     }
-    if (expr < 0 && showcase < EXPRESSIONS) {  // power-on: every expression for 1.2 s, then neutral
-      expr = showcase++, expr_k = 100, expr_look = -1, expr_until = now + 1200000;
+    if (expr < 0 && showcase < SHOWCASE_END) {  // power-on: every expression for 1.2 s, every icon for 0.4 s
+      bool face = showcase < EXPRESSIONS;
+      expr = face ? showcase : 0, expr_icon = face ? -1 : showcase - EXPRESSIONS, expr_k = 100, expr_look = -1;
+      expr_until = now + (face ? 1200000 : 400000);
+      showcase++;
     }
+    if (expr < 0) expr_icon = -1;
     // The board's own states clear an expression from the link; the power-on showcase plays even without the link
-    if ((s == SLEEP || s == SETUP) && showcase >= EXPRESSIONS) expr = -1;
+    if ((s == SLEEP || s == SETUP) && showcase >= SHOWCASE_END) expr = -1, expr_icon = -1;
     float t = now / 1e6f;
     eye_target_t g[2];
     bool wander = false;
@@ -277,8 +288,11 @@ void app_main(void) {
       blink_frames = 2;
       next_blink = now + (int64_t)(rnd(2.5f, 6.0f) * 1e6f);
     }
+    bool icon = expr >= 0 && expr_icon >= 0 && s != HEAR;  // the listening sign comes first
     for (int i = 0; i < 2; i++) {
-      bool blink = blink_frames > 0 && g[i].shape == EYE_ROUND && g[i].open > 0.2f;
+      e[i].icon = icon ? ICONS[expr_icon].px : NULL;
+      e[i].icon_palette = icon ? ICONS[expr_icon].palette : NULL;
+      bool blink = !icon && blink_frames > 0 && g[i].shape == EYE_ROUND && g[i].open > 0.2f;
       e[i].look_x = approach(e[i].look_x, tx, 0.35f);
       e[i].look_y = approach(e[i].look_y, ty, 0.35f);
       e[i].open = blink ? 0.05f : approach(e[i].open, g[i].open, 0.6f);
@@ -290,8 +304,8 @@ void app_main(void) {
       e[i].color = eye_rgb(g[i].r, g[i].g, g[i].b);
     }
     if (blink_frames > 0) blink_frames--;
-    for (int i = 0; i < 2; i++)
-      for (int y = 0; y < EYE_H; y += BAND) {
+    for (int y = 0; y < EYE_H; y += BAND)  // both eyes strip by strip, so they blink and change together
+      for (int i = 0; i < 2; i++) {
         wait_sent();  // this buffer's last transfer has finished
         eye_draw_rows(&e[i], MOUNT[i], y, BAND, buf[which]);
         esp_lcd_panel_draw_bitmap(panel[i], 0, y, EYE_W, y + BAND, buf[which]);

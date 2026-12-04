@@ -60,10 +60,16 @@ void adp_eyes_init(void) {
   xTaskCreate(run, "eyes", 2560, NULL, 2, NULL);
 }
 
-int adp_eyes_express(const char *name, float intensity, int duration_ms, const char *look, void *user) {
+const char *const adp_eyes_icons[] = {
+#include "icons.inc"
+};
+const int adp_eyes_icon_count = sizeof adp_eyes_icons / sizeof *adp_eyes_icons;
+
+int adp_eyes_express(const char *name, float intensity, int duration_ms, const char *look, const char *icon, void *user) {
   if (!started) return -1;
-  char line[64];
-  int n = snprintf(line, sizeof line, "EXPR %s %d %d %s\n", name, (int)(intensity * 100 + 0.5f), duration_ms, *look ? look : "-");
+  char line[96];  // the eyes board reads lines of up to 95 bytes; an icon is at most 32
+  int n = snprintf(line, sizeof line, "EXPR %s %d %d %s %s\n", name, (int)(intensity * 100 + 0.5f), duration_ms,
+                   *look ? look : "-", *icon ? icon : "-");
   uart_write_bytes(PORT, line, n);  // the driver serialises this with the state lines
   ESP_LOGI(TAG, "expression %s", name);
   return 0;

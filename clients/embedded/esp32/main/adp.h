@@ -31,8 +31,11 @@ typedef struct {
   // display.text, advertised only when set. Returns 0 when shown.
   int (*show_text)(const char *text, void *user);
   // S007 display.expression, advertised only when set, with every name in adp_expressions: the owner's grant.
-  // intensity 0..1, duration_ms 0..600000 (0 holds it), look "" when not given. Returns 0 when shown.
-  int (*express)(const char *name, float intensity, int duration_ms, const char *look, void *user);
+  // intensity 0..1, duration_ms 0..600000 (0 holds it), look and icon "" when not given. Returns 0 when shown.
+  int (*express)(const char *name, float intensity, int duration_ms, const char *look, const char *icon, void *user);
+  // S007 icons: the emoji (UTF-8) the face can become, advertised as the enum of icon; none when icon_count is 0
+  const char *const *icons;
+  int icon_count;
   // camera.snapshot, advertised only when set: the owner's camera grant and a working capture sign.
   // Shows the sign, takes one JPEG (*jpeg malloc'd, at most ADP_MAX_SNAPSHOT bytes) and returns 0.
   int (*snapshot)(unsigned char **jpeg, size_t *len, void *user);

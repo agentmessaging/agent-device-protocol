@@ -73,8 +73,11 @@ static int64_t now_ms(void) {
   return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
 
-static int express(const char *name, float intensity, int duration_ms, const char *look, void *user) {
-  fprintf(stderr, "EXPR %s %d %d %s\n", name, (int)(intensity * 100 + 0.5f), duration_ms, *look ? look : "-");
+static const char *const host_icons[] = {"\xf0\x9f\x8d\x95", "\xe2\x9d\xa4\xef\xb8\x8f"};  // 🍕 ❤️
+
+static int express(const char *name, float intensity, int duration_ms, const char *look, const char *icon, void *user) {
+  fprintf(stderr, "EXPR %s %d %d %s %s\n", name, (int)(intensity * 100 + 0.5f), duration_ms, *look ? look : "-",
+          *icon ? icon : "-");
   return 0;
 }
 
@@ -137,7 +140,7 @@ int main(int argc, char **argv) {
   for (int i = 5; i < argc; i++) {
     if (!strcmp(argv[i], "display")) adp.show_text = show;
     if (!strcmp(argv[i], "camera")) adp.snapshot = snapshot;
-    if (!strcmp(argv[i], "expression")) adp.express = express;
+    if (!strcmp(argv[i], "expression")) adp.express = express, adp.icons = host_icons, adp.icon_count = 2;
     if (!strcmp(argv[i], "secure")) adp.secure = true;
     if (!strcmp(argv[i], "speaker")) adp.play = play;
     if (!strcmp(argv[i], "microphone")) adp.microphone = true;

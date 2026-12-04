@@ -269,6 +269,7 @@ void app_main(void) {
 #endif
 #if CONFIG_ADP_EYES
   adp.express = adp_eyes_express;  // S007: the eyes board draws the expression
+  adp.icons = adp_eyes_icons, adp.icon_count = adp_eyes_icon_count;
 #endif
 #if CONFIG_ADP_CAMERA
   if (!adp.secure)
