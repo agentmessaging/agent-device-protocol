@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Type / priority / status | Feature / P2 / proposed |
+| Type / priority / status | Feature / P2 / in-progress |
 | Owner | Unassigned |
 | GitHub | none (internal record) |
 | Spec | [S007](../specs/S007-display-expression.md) |
@@ -24,7 +24,7 @@ Known hardware limit: the XIAO ESP32-C5 eyes board draws about 4 frames a second
 
 ## Acceptance
 
-- [ ] SDK: arguments validated, names not advertised refused; tests on a computer.
+- [x] SDK: arguments validated, names not advertised refused; tests on a computer (`tests/display-expression.test.mjs`).
 - [ ] Toy: every advertised name shown within 200 ms; back to `neutral` after `durationMs`; the local stop clears it; the listening sign stays visible.
 - [ ] Toy: at least 25 frames a second during a change of expression, measured on the board.
 - [ ] Video of each expression on the physical toy.
@@ -32,3 +32,4 @@ Known hardware limit: the XIAO ESP32-C5 eyes board draws about 4 frames a second
 ## Evidence and status history
 
 - 2026-12-04: proposed with S007. Documentation only; no implementation.
+- 2026-12-04: the owner accepted S007. SDK: `display.expression`, `checkExpression`, the grant in the local stop; reference controller: `device_express`. Tests on a computer: 4 new, full suite passes. Firmware and devices not started.

@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Proposed |
+| Status | Accepted (owner, 2026-12-04); SDK and reference controller implemented, devices pending |
 | Date | 2026-12-04 |
 | Owner | Unassigned |
 | Work | [F013](../backlog/F013-expressive-eyes.md); related [F008](../backlog/F008-esp32-eyes-and-ears.md), [S001](S001-portable-agent-avatars.md) |
