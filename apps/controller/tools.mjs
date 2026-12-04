@@ -5,6 +5,8 @@ import {
   imageBytes,
   checkExpression,
   checkText,
+  checkAnimation,
+  ANIMATIONS,
   TEXT_STYLES,
   EXPRESSIONS,
   LOOKS,
@@ -25,7 +27,7 @@ export const toolDefinitions = [
   {
     name: "device_show_text",
     description:
-      "Show plain text on the active device with local display permission. A device that lists styles (S008) also takes style: fit (short words both eyes show, such as WHAT!! or OMG), ticker (text running across, such as BREAKING NEWS) or number (digits such as 33% or 758), and durationMs, after which it goes back to its face.",
+      "Show plain text on the active device with local display permission. A device that lists styles (S008) also takes style: fit (short words both eyes show, such as WHAT!! or OMG), ticker (text running across, such as BREAKING NEWS) or number (digits such as 33% or 758), and durationMs, after which it goes back to its face, and animation (pulse, bounce, fade, shake, float, rise, or none to keep it still).",
     inputSchema: {
       type: "object",
       properties: {
@@ -33,6 +35,7 @@ export const toolDefinitions = [
         text: { type: "string", maxLength: 4096 },
         style: { type: "string", enum: [...TEXT_STYLES] },
         durationMs: { type: "integer", minimum: 0, maximum: 600000 },
+        animation: { type: "string", enum: [...ANIMATIONS] },
       },
       required: ["device", "text"],
       additionalProperties: false,
@@ -51,7 +54,7 @@ export const toolDefinitions = [
   {
     name: "device_express",
     description:
-      "Show an expression on the active device's face, for the feeling of the conversation: for example happy when the person laughs, love when they say something kind, confused when you do not understand. The device lists the names it can show; it changes back to neutral after durationMs (0 keeps it). For strong emphasis, add icon: one emoji from the device's list (for example 🍕 or ✈️), which the eyes become for durationMs.",
+      "Show an expression on the active device's face, for the feeling of the conversation: for example happy when the person laughs, love when they say something kind, confused when you do not understand. The device lists the names it can show; it changes back to neutral after durationMs (0 keeps it). For strong emphasis, add icon: one emoji from the device's list (for example 🍕 or ✈️), which the eyes become for durationMs. animation (from the device's list) moves it: pulse, bounce, fade, shake, float or rise; none keeps it still; leave it out and the device chooses.",
     inputSchema: {
       type: "object",
       properties: {
@@ -61,6 +64,7 @@ export const toolDefinitions = [
         durationMs: { type: "integer", minimum: 0, maximum: 600000 },
         look: { type: "string", enum: [...LOOKS] },
         icon: { type: "string", maxLength: 32 },
+        animation: { type: "string", enum: [...ANIMATIONS] },
       },
       required: ["device", "expression"],
       additionalProperties: false,
@@ -253,12 +257,12 @@ export async function executeTool(
             ? { mime: args.mime, data: args.data }
             : name === "device_express"
               ? Object.fromEntries(
-                  ["expression", "intensity", "durationMs", "look", "icon"]
+                  ["expression", "intensity", "durationMs", "look", "icon", "animation"]
                     .filter((k) => args[k] !== undefined)
                     .map((k) => [k, args[k]]),
                 )
               : Object.fromEntries(
-                  ["text", "style", "durationMs"].filter((k) => args[k] !== undefined).map((k) => [k, args[k]]),
+                  ["text", "style", "durationMs", "animation"].filter((k) => args[k] !== undefined).map((k) => [k, args[k]]),
                 );
       if (name === "device_custom") {
         validateSchema(definition.args);
@@ -272,6 +276,8 @@ export async function executeTool(
       if (capability === "display.expression")
         checkExpression(registration.capabilityDefinitions?.[capability], payload);
       if (capability === "display.text") checkText(registration.capabilityDefinitions?.[capability], payload);
+      if (capability === "display.text" || capability === "display.expression")
+        checkAnimation(registration.capabilityDefinitions?.[capability], payload);
       const result = await dependencies.exchange(
         device.origin,
         identity,

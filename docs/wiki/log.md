@@ -75,3 +75,7 @@ The owner accepted [S007](specs/S007-display-expression.md). The SDK has `displa
 ## 2026-12-04 — S008 text styles
 
 The owner asked for the toy's eyes to work as screens for a moment (numbers, short words, a ticker) and approved [S008](specs/S008-display-text-styles.md) the same day: `display.text` takes optional `style` (`fit`, `ticker`, `number`) and `durationMs` when the device lists them. The SDK checks them against the device's definition; the Linux screen advertises text only (`PLAIN_TEXT`). Tests on a computer.
+
+## 2026-12-04 — S009 animation
+
+The owner asked for an optional animation on anything the face shows, or none to keep it plain. [S009](specs/S009-face-animation.md) adds `animation` to `display.expression` and `display.text`, checked against the device's own list. Tests on a computer.
