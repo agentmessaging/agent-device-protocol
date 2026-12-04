@@ -71,3 +71,7 @@ Proposed [S007](specs/S007-display-expression.md) (`display.expression`: a fixed
 ## [2026-12-04] implementation | display.expression in the SDK
 
 The owner accepted [S007](specs/S007-display-expression.md). The SDK has `display.expression` with the device's own list of names, and its grant goes off with the local stop; the reference controller has the `device_express` tool. Tests on a computer only. [F013](backlog/F013-expressive-eyes.md) is in progress; no device implements it yet.
+
+## 2026-12-04 — S008 text styles
+
+The owner asked for the toy's eyes to work as screens for a moment (numbers, short words, a ticker) and approved [S008](specs/S008-display-text-styles.md) the same day: `display.text` takes optional `style` (`fit`, `ticker`, `number`) and `durationMs` when the device lists them. The SDK checks them against the device's definition; the Linux screen advertises text only (`PLAIN_TEXT`). Tests on a computer.
