@@ -41,7 +41,9 @@ static int log_both(const char *fmt, va_list ap) {
 }
 
 static void run(const char *cmd) {
-    if (!strcmp(cmd, "talk")) {
+    if (0) {
+#if CONFIG_ADP_MICROPHONE || CONFIG_ADP_SPEAKER  // board_audio.c is built only with one of them
+    } else if (!strcmp(cmd, "talk")) {
       ESP_LOGI("debug", "Console: talk");
       adp_board_talk_now();
     } else if (!strcmp(cmd, "hear")) {
@@ -56,6 +58,7 @@ static void run(const char *cmd) {
       // Speaker volume in percent until the next restart, to find the loudest clean level by ear
       adp_board_volume(atoi(cmd + 4));
       ESP_LOGI("debug", "Console: volume %d%%", atoi(cmd + 4));
+#endif
 #if CONFIG_ADP_SETUP_MODE
     } else if (!strcmp(cmd, "setup-code")) {
       ESP_LOGI("debug", "Console: new setup code");  // the code itself goes to the USB console only
