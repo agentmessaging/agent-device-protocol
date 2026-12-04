@@ -26,7 +26,6 @@ static const char *state(void) {
   if (setup) return "setup";
   if (hearing) return "hear";
   if (talking) return "talk";
-  if (!connected) return "sleep";
   if (esp_timer_get_time() < think_until) return "think";
   return "idle";
 }

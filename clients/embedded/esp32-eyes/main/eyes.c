@@ -49,6 +49,14 @@ static bool sent(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *d,
 
 // Set up both displays again: a power dip (the main board starting Wi-Fi on the same USB cable) resets a display,
 // which then shows random pixels until it is set up again
+static volatile int frames, lost;
+
+// A transfer's "done" can be lost (a supply dip on the bus): wait at most 500 ms, so the eyes miss a frame
+// instead of freezing on the last picture forever
+static void wait_sent(void) {
+  if (!xSemaphoreTake(done, pdMS_TO_TICKS(500))) lost++;
+}
+
 static void displays_setup(void) {
   gpio_set_level(PIN_RST, 0);
   vTaskDelay(pdMS_TO_TICKS(20));
@@ -104,7 +112,7 @@ static void link_task(void *arg) {
   for (;;) {
     uint8_t ch;
     if (esp_timer_get_time() - told > 5000000) {  // what the link carried in the last 5 s
-      ESP_LOGI(TAG, "link: %d bytes, %d EYES lines, %d other lines, pin level %d", bytes, lines, other, gpio_get_level(PIN_LINK_RX));
+      ESP_LOGI(TAG, "link: %d bytes, %d EYES lines, %d other lines, pin level %d; %d frames, %d lost transfers", bytes, lines, other, gpio_get_level(PIN_LINK_RX), frames, lost);
       bytes = lines = other = 0;
       told = esp_timer_get_time();
     }
@@ -147,7 +155,7 @@ void app_main(void) {
     ESP_LOGW(TAG, "restarted, reason %d", why);
     for (int i = 0; i < 2; i++)
       for (int y = 0; y < EYE_H; y += BAND) {
-        xSemaphoreTake(done, portMAX_DELAY);
+        wait_sent();
         for (int k = 0; k < EYE_W * BAND; k++) buf[which][k] = eye_rgb(255, 0, 255);
         esp_lcd_panel_draw_bitmap(panel[i], 0, y, EYE_W, y + BAND, buf[which]);
         which ^= 1;
@@ -159,7 +167,7 @@ void app_main(void) {
   for (int t = 0; t < 3; t++) {
     for (int i = 0; i < 2; i++)
       for (int y = 0; y < EYE_H; y += BAND) {
-        xSemaphoreTake(done, portMAX_DELAY);
+        wait_sent();
         for (int k = 0; k < EYE_W * BAND; k++) buf[which][k] = test[t];
         esp_lcd_panel_draw_bitmap(panel[i], 0, y, EYE_W, y + BAND, buf[which]);
         which ^= 1;
@@ -171,7 +179,7 @@ void app_main(void) {
   int64_t setup_at = esp_timer_get_time();
   for (;;) {
     if (esp_timer_get_time() - setup_at > 5000000) {  // every 5 s, between frames
-      for (int k = 0; k < 2; k++) xSemaphoreTake(done, portMAX_DELAY);  // both buffers' transfers finished
+      for (int k = 0; k < 2; k++) wait_sent();  // both buffers' transfers finished
       displays_setup();
       xSemaphoreGive(done);
       xSemaphoreGive(done);
@@ -210,10 +218,11 @@ void app_main(void) {
     e.color = eye_rgb(r, g, b);
     for (int i = 0; i < 2; i++)
       for (int y = 0; y < EYE_H; y += BAND) {
-        xSemaphoreTake(done, portMAX_DELAY);  // this buffer's last transfer has finished
+        wait_sent();  // this buffer's last transfer has finished
         eye_draw_rows(&e, MOUNT[i], y, BAND, buf[which]);
         esp_lcd_panel_draw_bitmap(panel[i], 0, y, EYE_W, y + BAND, buf[which]);
         which ^= 1;
       }
+    frames++;
   }
 }
