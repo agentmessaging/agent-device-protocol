@@ -10,6 +10,7 @@ Schemas use a bounded subset: a flat object, at most 16 properties, an explicit 
 | camera.snapshot | empty object | camera and working visible indicator | active |
 | display.text | text, up to 4096 UTF-8 bytes; optional style (fit, ticker, number) and durationMs 0–600000 when the device lists them | display.text | active |
 | display.image | mime (image/jpeg or image/png), standard base64 data, decoded maximum 256 KiB | display.image | active |
+| display.video | mime `video/x-motion-jpeg`, data (base64 MJPEG, at most 1 MiB decoded), fps 1–30, optional loop | display.video | active |
 | display.expression | expression (one of the names the device lists), optional intensity 0–1, durationMs 0–600000, look (center, left, right, up, down), icon (one emoji the device lists) | display.expression | active |
 | speaker.say | text, up to 500 UTF-8 bytes | speaker.say | active |
 | speaker.play | mime (audio/wav), standard base64 data, decoded maximum 384 KiB | speaker.play | active |
@@ -26,6 +27,8 @@ Schemas use a bounded subset: a flat object, at most 16 properties, an explicit 
 Text is literal text, never HTML or markup. Images must have the declared PNG/JPEG signature; SVG, URLs and file paths are refused. Output grants default off. The display retains output for up to sixty seconds and clears it on assignment/grant revision changes. The reference screen keeps the agent's last words on its line after that, until the person starts again or the Screen grant goes off. Speech uses the optional fixed Linux `/usr/bin/espeak-ng --stdin` adapter, with a ten-second bound; unsupported speech hardware is not advertised. Transfer resets all output and custom grants. A controller cannot install, change or remove a handler through this protocol.
 
 While a person is talking at the device, `speaker.play` and `speaker.say` succeed with `{played:false}` and play nothing, and audio already playing stops with the same result. The microphone must not pick up the agent.
+
+Pictures and video on a face ([S010](../docs/wiki/specs/S010-pictures-and-video-on-a-face.md)): a face lists `durationMs` and `animation` for `display.image`, so a picture stays for a while and the face comes back; a plain screen does not, and receives neither. `display.video` plays a short silent clip: baseline JPEG pictures one after another, at most 1 MiB and 900 pictures, at `fps`, once or in a `loop` until the next call. It answers `{shown:true}` when the clip starts; a device that cannot keep up drops pictures and keeps the clip's length.
 
 Animation ([S009](../docs/wiki/specs/S009-face-animation.md)): `display.expression` and `display.text` take an optional `animation`, one of `none` (still), `pulse`, `bounce`, `fade`, `shake`, `float` and `rise`, for everything the call shows. A device lists the values it draws as the enum of `animation`; a controller sends only those, and never sends the argument to a device without the list. Without it the device chooses.
 

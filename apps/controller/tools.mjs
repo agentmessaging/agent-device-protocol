@@ -6,6 +6,8 @@ import {
   checkExpression,
   checkText,
   checkAnimation,
+  checkImage,
+  videoBytes,
   ANIMATIONS,
   TEXT_STYLES,
   EXPRESSIONS,
@@ -44,12 +46,35 @@ export const toolDefinitions = [
   {
     name: "device_show_image",
     description:
-      "Show a bounded JPEG or PNG on the active device with local display permission.",
-    inputSchema: schema({
-      device,
-      mime: { type: "string", enum: ["image/jpeg", "image/png"] },
-      data: { type: "string", maxLength: 349528 },
-    }),
+      "Show a bounded JPEG or PNG on the active device with local display permission. A face that lists them (S010) also takes durationMs, after which its eyes come back, and animation.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        device,
+        mime: { type: "string", enum: ["image/jpeg", "image/png"] },
+        data: { type: "string", maxLength: 349528 },
+        durationMs: { type: "integer", minimum: 0, maximum: 600000 },
+        animation: { type: "string", enum: [...ANIMATIONS] },
+      },
+      required: ["device", "mime", "data"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "device_play_video",
+    description:
+      "Play a short silent clip on the active device's face (S010): MJPEG, base64, at most 1 MiB, at fps pictures a second; loop repeats it until the next call.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        device,
+        data: { type: "string", maxLength: 1398104 },
+        fps: { type: "integer", minimum: 1, maximum: 30 },
+        loop: { type: "boolean" },
+      },
+      required: ["device", "data", "fps"],
+      additionalProperties: false,
+    },
   },
   {
     name: "device_express",
@@ -234,6 +259,7 @@ export async function executeTool(
     const outputCapabilities = {
       device_show_text: "display.text",
       device_show_image: "display.image",
+      device_play_video: "display.video",
       device_say: "speaker.say",
       device_express: "display.expression",
     };
@@ -254,7 +280,11 @@ export async function executeTool(
         name === "device_custom"
           ? args.args
           : name === "device_show_image"
-            ? { mime: args.mime, data: args.data }
+            ? Object.fromEntries(
+                ["mime", "data", "durationMs", "animation"].filter((k) => args[k] !== undefined).map((k) => [k, args[k]]),
+              )
+            : name === "device_play_video"
+              ? { mime: "video/x-motion-jpeg", data: args.data, fps: args.fps, ...(args.loop !== undefined ? { loop: args.loop } : {}) }
             : name === "device_express"
               ? Object.fromEntries(
                   ["expression", "intensity", "durationMs", "look", "icon", "animation"]
@@ -272,11 +302,12 @@ export async function executeTool(
         }
       }
       validateArguments(definition.args, payload);
-      if (capability === "display.image") imageBytes(payload);
+      if (capability === "display.image") imageBytes(payload), checkImage(registration.capabilityDefinitions?.[capability], payload);
+      if (capability === "display.video") videoBytes(payload);
       if (capability === "display.expression")
         checkExpression(registration.capabilityDefinitions?.[capability], payload);
       if (capability === "display.text") checkText(registration.capabilityDefinitions?.[capability], payload);
-      if (capability === "display.text" || capability === "display.expression")
+      if (["display.text", "display.expression", "display.image"].includes(capability))
         checkAnimation(registration.capabilityDefinitions?.[capability], payload);
       const result = await dependencies.exchange(
         device.origin,
