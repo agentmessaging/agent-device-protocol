@@ -2,6 +2,7 @@ import http from "node:http";
 import { sameChange } from "../../packages/sdk/changes.mjs";
 import {
   builtinCapabilities,
+  PLAIN_TEXT,
   validateArguments,
   imageBytes,
   audioBytes,
@@ -124,7 +125,8 @@ export function bridge(
         for (const name of OUTPUTS) {
           if (peer.outputs?.[name] === true && outputReady(name)) {
             capabilities.push(name);
-            definitions[name] = builtinCapabilities[name];
+            // S008 styles are for faces that draw them; this screen shows plain text
+            definitions[name] = name === "display.text" ? PLAIN_TEXT : builtinCapabilities[name];
           }
         }
         for (const name of Object.keys(definitions))
