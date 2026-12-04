@@ -146,7 +146,13 @@ export function setOutputConsent(grants) {
     Array.isArray(grants) ||
     Object.keys(grants).some(
       (k) =>
-        !["display.text", "display.image", "speaker.say", "speaker.play"].includes(k),
+        ![
+          "display.text",
+          "display.image",
+          "display.expression",
+          "speaker.say",
+          "speaker.play",
+        ].includes(k),
     ) ||
     Object.values(grants).some((v) => typeof v !== "boolean")
   )
@@ -168,6 +174,7 @@ export function revokeAllGrants() {
     outputs: {
       "display.text": false,
       "display.image": false,
+      "display.expression": false,
       "speaker.say": false,
       "speaker.play": false,
     },

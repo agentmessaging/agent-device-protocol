@@ -12,6 +12,7 @@ export type Capability =
   | "camera.snapshot"
   | "display.text"
   | "display.image"
+  | "display.expression"
   | "speaker.say"
   | `custom.${string}`;
 export type Response = { id: string; to: string; challenge: string } & (

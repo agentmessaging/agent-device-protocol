@@ -4,6 +4,11 @@ const object = (properties) => ({
   required: Object.keys(properties),
   additionalProperties: false,
 });
+export const EXPRESSIONS = Object.freeze([
+  "neutral", "happy", "laughing", "excited", "love", "shy", "wink", "surprised",
+  "curious", "confused", "skeptical", "sad", "scared", "angry", "sleepy", "bored",
+]);
+export const LOOKS = Object.freeze(["center", "left", "right", "up", "down"]);
 export const builtinCapabilities = Object.freeze({
   "device.health": { activation: "any", args: object({}) },
   "camera.snapshot": { activation: "active", args: object({}) },
@@ -47,7 +52,33 @@ export const builtinCapabilities = Object.freeze({
     args: object({ ssid: { type: "string", maxLength: 32 } }),
   },
   "network.list": { activation: "any", args: object({}) },
+  // S007: an expression on the device's face. The device draws it; it advertises the names it can show
+  "display.expression": {
+    activation: "active",
+    args: {
+      ...object({
+        expression: { type: "string", enum: EXPRESSIONS, maxLength: 16 },
+        intensity: { type: "number", minimum: 0, maximum: 1 },
+        durationMs: { type: "integer", minimum: 0, maximum: 600000 },
+        look: { type: "string", enum: LOOKS, maxLength: 8 },
+      }),
+      required: ["expression"],
+    },
+  },
 });
+/**
+ * S007: a device advertises the names it can show as the enum of `expression`; a name it did not advertise is refused.
+ * A definition without a valid list leaves the check to the device.
+ */
+export function checkExpression(definition, args) {
+  const names = definition?.args?.properties?.expression?.enum;
+  if (
+    Array.isArray(names) &&
+    names.every((n) => EXPRESSIONS.includes(n)) &&
+    !names.includes(args.expression)
+  )
+    throw new Error("Expression is not offered by the device");
+}
 export function validateSchema(schema) {
   if (
     !schema ||

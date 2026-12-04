@@ -3,6 +3,9 @@ import {
   validateArguments,
   validateSchema,
   imageBytes,
+  checkExpression,
+  EXPRESSIONS,
+  LOOKS,
 } from "../../packages/sdk/capabilities.mjs";
 import { call, exchange } from "@ai-maestro/device-sdk";
 import { streamMedia, wav } from "../../packages/sdk/media.mjs";
@@ -32,6 +35,23 @@ export const toolDefinitions = [
       mime: { type: "string", enum: ["image/jpeg", "image/png"] },
       data: { type: "string", maxLength: 349528 },
     }),
+  },
+  {
+    name: "device_express",
+    description:
+      "Show an expression on the active device's face, for the feeling of the conversation: for example happy when the person laughs, love when they say something kind, confused when you do not understand. The device lists the names it can show; it changes back to neutral after durationMs (0 keeps it).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        device,
+        expression: { type: "string", enum: [...EXPRESSIONS] },
+        intensity: { type: "number", minimum: 0, maximum: 1 },
+        durationMs: { type: "integer", minimum: 0, maximum: 600000 },
+        look: { type: "string", enum: [...LOOKS] },
+      },
+      required: ["device", "expression"],
+      additionalProperties: false,
+    },
   },
   {
     name: "device_say",
@@ -198,6 +218,7 @@ export async function executeTool(
       device_show_text: "display.text",
       device_show_image: "display.image",
       device_say: "speaker.say",
+      device_express: "display.expression",
     };
     if (outputCapabilities[name] || name === "device_custom") {
       const capability = outputCapabilities[name] ?? args.capability;
@@ -217,7 +238,13 @@ export async function executeTool(
           ? args.args
           : name === "device_show_image"
             ? { mime: args.mime, data: args.data }
-            : { text: args.text };
+            : name === "device_express"
+              ? Object.fromEntries(
+                  ["expression", "intensity", "durationMs", "look"]
+                    .filter((k) => args[k] !== undefined)
+                    .map((k) => [k, args[k]]),
+                )
+              : { text: args.text };
       if (name === "device_custom") {
         validateSchema(definition.args);
         if (definition.activation !== "any") {
@@ -227,6 +254,8 @@ export async function executeTool(
       }
       validateArguments(definition.args, payload);
       if (capability === "display.image") imageBytes(payload);
+      if (capability === "display.expression")
+        checkExpression(registration.capabilityDefinitions?.[capability], payload);
       const result = await dependencies.exchange(
         device.origin,
         identity,

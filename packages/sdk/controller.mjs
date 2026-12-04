@@ -3,6 +3,7 @@ import { streamMedia } from "./media.mjs";
 import { endpoint } from "./controller-state.mjs";
 import {
   builtinCapabilities,
+  checkExpression,
   validateSchema,
   validateArguments,
   imageBytes,
@@ -283,6 +284,8 @@ export class Controller {
     validateArguments(definition.args, args);
     if (capability === "display.image") imageBytes(args);
     if (capability === "speaker.play") audioBytes(args);
+    if (capability === "display.expression")
+      checkExpression(d.definitions?.[capability], args);
     const guard =
       definition.activation === "any" ? null : this.guard(a, d, signal);
     try {
