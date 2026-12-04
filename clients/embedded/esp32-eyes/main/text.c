@@ -103,12 +103,28 @@ static void columns(text_t *t, int eye, int l, int x0) {
   }
 }
 
+// The ticker: copies of the text one after another, TEXT_GAP apart, moving left across both eyes as one row
+// (the left eye, the gap between the eyes, the right eye). The first copy enters at the right edge of the right eye.
+static void ticker_columns(text_t *t, int eye, int64_t moved) {
+  int span = 240 * 2 + TEXT_GAP, period = t->width[0] + TEXT_GAP * 2, base = span - (int)moved;
+  for (int x = 0; x < 240; x++) {
+    int d = x + (eye ? 240 + TEXT_GAP : 0) - base;  // from the first copy's left edge
+    int i = -1, gx = 0;
+    if (d >= 0 && d % period < t->width[0]) {
+      int left = 0, local = d % period;
+      for (i = 0; i < t->n && local >= left + char_w(t, i); i++) left += char_w(t, i);
+      gx = (local - left) * 4 / t->scale;
+    }
+    t->at[eye][0][x] = i < t->n ? i : -1;
+    t->gx[eye][0][x] = (uint8_t)gx;
+  }
+}
+
 void text_frame(text_t *t, int64_t now) {
-  if (t->style == TEXT_TICKER) {  // the left edge in the eyes' shared row: from past the right eye to off the left
-    int span = 240 * 2 + TEXT_GAP, run = span + t->width[0];
-    int x0 = span - (int)((now - t->start) * SPEED / 1000000 % run);
-    columns(t, 0, 0, x0);
-    columns(t, 1, 0, x0 - 240 - TEXT_GAP);
+  if (t->style == TEXT_TICKER) {
+    int64_t moved = (now - t->start) * SPEED / 1000000;
+    ticker_columns(t, 0, moved);
+    ticker_columns(t, 1, moved);
     return;
   }
   for (int l = 0; l < t->lines; l++) {

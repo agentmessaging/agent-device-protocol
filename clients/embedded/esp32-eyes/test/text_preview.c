@@ -20,6 +20,15 @@ int main(void) {
   assert(t.style == TEXT_TICKER);
   text_set(&t, TEXT_FIT, "\xe2\x9c\x85", 0);  // ✅, outside Latin-1: one '?'
   assert(t.n == 1 && t.glyph[0] == '?' - 32);
+  // The ticker loops: long after the first copy has gone, the face still shows text, and both eyes do
+  text_set(&t, TEXT_TICKER, "BREAKING NEWS", 0);
+  for (int64_t at = 3000000; at <= 60000000; at += 1700000) {
+    text_frame(&t, at);
+    int lit = 0;
+    for (int e = 0; e < 2; e++)
+      for (int x = 0; x < 240; x++) lit += t.at[e][0][x] >= 0;
+    assert(lit > 0);
+  }
   const int W = (EYE_W * 2 + TEXT_GAP), H = N * (EYE_H + 10);
   printf("P6 %d %d 255\n", W, H);
   for (int Y = 0; Y < H; Y++) {

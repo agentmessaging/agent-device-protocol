@@ -219,7 +219,7 @@ void app_main(void) {
   unsigned expr_seen = 0;
   static const struct { int style; const char *text; int ms, anim; } SHOW_TEXT[] = {
       {TEXT_NUMBER, "33%", 2500, ANIM_PULSE}, {TEXT_FIT, "WHAT!!", 2500, ANIM_SHAKE}, {TEXT_FIT, "OMG", 2500, ANIM_BOUNCE},
-      {TEXT_TICKER, "BREAKING NEWS", 7000, ANIM_NONE}};
+      {TEXT_TICKER, "BREAKING NEWS", 12000, ANIM_NONE}};
   enum { SHOWCASE_END = EXPRESSIONS + ICON_COUNT + 4 };
   static text_t text;  // the text shown when text_on
   bool text_on = false;
