@@ -11,7 +11,14 @@ typedef struct {
   float iris;            // iris radius in pixels
   float pupil;           // pupil radius in pixels
   uint16_t color;        // iris colour, RGB565
+  // S007 expressions
+  float tilt;            // -1..1 slant of the upper lid: + lowers the inner corner (angry), - the outer one (sad)
+  float lower;           // 0..1 the lower lid raised in a curve (smiling eyes)
+  int shape;             // EYE_ROUND, EYE_HEART or EYE_ARC (closed and smiling, like ^)
+  int inner;             // +1 when the side towards the other eye is +x in the upright picture, -1 when it is -x
 } eye_look_t;
+
+enum { EYE_ROUND, EYE_HEART, EYE_ARC };
 
 // How a display is mounted: its pin header up, or turned so the header points right or left
 typedef enum { EYE_HEADER_UP, EYE_HEADER_RIGHT, EYE_HEADER_LEFT } eye_mount_t;

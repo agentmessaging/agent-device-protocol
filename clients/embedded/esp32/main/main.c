@@ -267,6 +267,9 @@ void app_main(void) {
 #if CONFIG_ADP_DISPLAY_TEXT
   adp.show_text = adp_board_show_text;
 #endif
+#if CONFIG_ADP_EYES
+  adp.express = adp_eyes_express;  // S007: the eyes board draws the expression
+#endif
 #if CONFIG_ADP_CAMERA
   if (!adp.secure)
     ESP_LOGW(TAG, "camera.snapshot needs the encrypted connection: not offered");

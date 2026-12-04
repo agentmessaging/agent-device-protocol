@@ -73,6 +73,11 @@ static int64_t now_ms(void) {
   return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
 
+static int express(const char *name, float intensity, int duration_ms, const char *look, void *user) {
+  fprintf(stderr, "EXPR %s %d %d %s\n", name, (int)(intensity * 100 + 0.5f), duration_ms, *look ? look : "-");
+  return 0;
+}
+
 int main(int argc, char **argv) {
   unsigned char seed[32], pk[32], sk[64];
   size_t n = 0;
@@ -132,6 +137,7 @@ int main(int argc, char **argv) {
   for (int i = 5; i < argc; i++) {
     if (!strcmp(argv[i], "display")) adp.show_text = show;
     if (!strcmp(argv[i], "camera")) adp.snapshot = snapshot;
+    if (!strcmp(argv[i], "expression")) adp.express = express;
     if (!strcmp(argv[i], "secure")) adp.secure = true;
     if (!strcmp(argv[i], "speaker")) adp.play = play;
     if (!strcmp(argv[i], "microphone")) adp.microphone = true;

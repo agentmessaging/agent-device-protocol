@@ -25,6 +25,19 @@ int main(void) {
   eye_draw_rows(&s, EYE_HEADER_RIGHT, 0, EYE_H, band);
   assert(band[59 * EYE_W + 120] == s.color);
   assert(band[(EYE_W - 1 - 120) * EYE_W + 10] == 0);
+  // S007: a heart is filled in its middle and empty at its bottom corners; an arc is open in the middle
+  eye_look_t h = {.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(255, 50, 120), .shape = EYE_HEART};
+  assert(px(&h, 120, 120) == h.color && px(&h, 40, 200) == 0 && px(&h, 10, 60) == 0 && px(&h, 120, 40) == 0);
+  eye_look_t a = {.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .shape = EYE_ARC};
+  assert(px(&a, 120, 120) == 0 && px(&a, 120, 160 - 80 + 8) == a.color);
+  // Angry: the inner corner of the upper lid is lower than the outer one
+  eye_look_t g = {.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(255, 40, 30), .tilt = 1, .inner = 1};
+  assert(px(&g, 160, 70) == 0 && px(&g, 80, 70) == g.color);
+  g.tilt = -1;  // sad: the outer corner is the lower one
+  assert(px(&g, 160, 70) == g.color && px(&g, 80, 70) == 0);
+  // Smiling: the lower lid covers the bottom of the iris in the middle, not at its sides
+  eye_look_t m = {.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .lower = 0.6f};
+  assert(px(&m, 120, 120 + 70) == 0 && px(&m, 120 + 75, 125) == m.color);
   puts("draw ok");
   return 0;
 }

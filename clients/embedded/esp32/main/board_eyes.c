@@ -19,7 +19,7 @@
 #define THINK_US (20 * 1000000LL)  // longest wait for an answer before the eyes go back to idle
 
 static const char *TAG = "eyes";
-static volatile bool connected, setup, hearing, talking;
+static volatile bool started, connected, setup, hearing, talking;
 static volatile int64_t think_until;
 
 static const char *state(void) {
@@ -56,7 +56,17 @@ void adp_eyes_init(void) {
     ESP_LOGW(TAG, "The eyes link on GPIO%d did not start", CONFIG_ADP_EYES_TX);
     return;
   }
+  started = true;
   xTaskCreate(run, "eyes", 2560, NULL, 2, NULL);
+}
+
+int adp_eyes_express(const char *name, float intensity, int duration_ms, const char *look, void *user) {
+  if (!started) return -1;
+  char line[64];
+  int n = snprintf(line, sizeof line, "EXPR %s %d %d %s\n", name, (int)(intensity * 100 + 0.5f), duration_ms, *look ? look : "-");
+  uart_write_bytes(PORT, line, n);  // the driver serialises this with the state lines
+  ESP_LOGI(TAG, "expression %s", name);
+  return 0;
 }
 
 void adp_eyes_connected(bool on) { connected = on; }

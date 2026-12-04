@@ -45,14 +45,14 @@ test("the C core signs byte for byte like the SDK", { skip }, () => {
   assert.deepEqual(open(packet, key), body);
 });
 
-async function connect(t, { agent = AGENT, pinned = AGENT, display = true, camera = false, secure = false, isHome, speaker = false, microphone = false, listen = false, network = false, onAudio } = {}) {
+async function connect(t, { agent = AGENT, pinned = AGENT, display = true, camera = false, secure = false, isHome, speaker = false, microphone = false, listen = false, network = false, expression = false, onAudio } = {}) {
   const owner = identity();
   const deviceKey = run(["key", SEED]);
   const hub = new ReverseHub({ identity: owner, getDevices: () => ({ [deviceKey]: { agent: pinned } }), ...(isHome ? { isHome } : {}), ...(onAudio ? { onAudio } : {}) });
   hub.server.listen(0, "127.0.0.1");
   await once(hub.server, "listening");
   const origin = "http://127.0.0.1:" + hub.server.address().port;
-  const child = spawn(bin, ["bridge", SEED, owner.key, agent, ...(display ? ["display"] : []), ...(camera ? ["camera"] : []), ...(secure ? ["secure"] : []), ...(speaker ? ["speaker"] : []), ...(microphone ? ["microphone"] : []), ...(listen ? ["listen"] : []), ...(network ? ["network"] : [])]);
+  const child = spawn(bin, ["bridge", SEED, owner.key, agent, ...(display ? ["display"] : []), ...(camera ? ["camera"] : []), ...(secure ? ["secure"] : []), ...(speaker ? ["speaker"] : []), ...(microphone ? ["microphone"] : []), ...(listen ? ["listen"] : []), ...(network ? ["network"] : []), ...(expression ? ["expression"] : [])]);
   const shown = [], refused = [];
   createInterface({ input: child.stderr }).on("line", (l) => shown.push(l));
   // Stands in for the ESP32's Wi-Fi and WebSocket: one frame per line each way ("T text" or "B hex" when secure)
@@ -241,6 +241,22 @@ test("the C core plays speaker.play through /v1/secure and checks the WAV", { sk
   assert.equal((await play({ mime: "audio/wav", data: wav(1000), volume: 1 })).error, "invalid_arguments");
   assert.equal((await play({ mime: "audio/wav", data: wav(1000) + "\n" })).error, "invalid_arguments");
   assert.equal(s.shown.length, 1);
+});
+
+test("the C core offers display.expression with every name and passes it on (S007)", { skip }, async (t) => {
+  const s = await connect(t, { secure: true, expression: true, isHome: () => true });
+  await once(s.hub, "connected");
+  const reg = await call(s.endpoint, s.owner, s.deviceKey);
+  assert.ok(reg.capabilities.includes("display.expression"));
+  assert.deepEqual(reg.capabilityDefinitions["display.expression"], builtinCapabilities["display.expression"]);
+  assert.equal(reg.permissions["display.expression"], true);
+  const express = (args) => exchange(s.endpoint, s.owner, s.deviceKey, { type: "invoke", capability: "display.expression", args }, "result");
+  assert.deepEqual((await express({ expression: "love", durationMs: 3000 })).value, { shown: true });
+  assert.deepEqual((await express({ expression: "wink", intensity: 0.5, durationMs: 0, look: "left" })).value, { shown: true });
+  for (const bad of [{}, { expression: "furious" }, { expression: "happy", intensity: 2 }, { expression: "happy", durationMs: 1.5 },
+    { expression: "happy", look: "behind" }, { expression: "happy", picture: "x" }])
+    assert.equal((await express(bad)).error, "invalid_arguments", JSON.stringify(bad));
+  assert.deepEqual(s.shown, ["EXPR love 100 3000 -", "EXPR wink 50 0 left"]);
 });
 
 test("the C core stores Wi-Fi networks through /v1/secure and never answers with a password (S005)", { skip }, async (t) => {

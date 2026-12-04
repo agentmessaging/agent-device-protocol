@@ -5,32 +5,64 @@ uint16_t eye_rgb(int r, int g, int b) {
   return (uint16_t)((c << 8) | (c >> 8));  // SPI sends the high byte first
 }
 
+// The look, in integers: the C5 has no FPU, so floats are worked out once per call, never per pixel
+typedef struct {
+  int cx, cy, ir, pr, hl, lid, closed, shape;
+  int slant, side;  // upper lid: rows per 1024 of (ir + side * dx); side is +1 or -1
+  int lower;        // rows the lower lid rises in the middle
+  int64_t k;        // heart size
+  uint16_t color, white, rim;
+} prep_t;
+
+static void prepare(const eye_look_t *e, prep_t *p) {
+  p->cx = EYE_W / 2 + (int)(e->look_x * 40), p->cy = EYE_H / 2 + (int)(e->look_y * 40);
+  p->ir = (int)e->iris, p->pr = (int)e->pupil, p->hl = p->ir / 4;
+  p->lid = (int)((1.0f - e->open) * (EYE_H / 2));  // each lid covers this many rows from its edge
+  p->closed = e->open <= 0.06f, p->shape = e->shape;
+  float slant = e->tilt < 0 ? -e->tilt : e->tilt;  // + lowers the inner corner, - the outer one
+  p->slant = (int)(slant * 0.8f * 1024), p->side = (e->tilt < 0 ? -1 : 1) * (e->inner < 0 ? -1 : 1);
+  p->lower = (int)(e->lower * e->iris * 1.4f);
+  p->k = (int64_t)(e->iris / 1.15f);
+  p->color = e->color, p->white = eye_rgb(255, 255, 255), p->rim = eye_rgb(20, 20, 30);
+}
+
 // One pixel of the upright picture
-static uint16_t pixel(const eye_look_t *e, int x, int y) {
-  const int cx = EYE_W / 2 + (int)(e->look_x * 40), cy = EYE_H / 2 + (int)(e->look_y * 40);
-  const int ir = (int)e->iris, pr = (int)e->pupil, hl = ir / 4;
-  const int lid = (int)((1.0f - e->open) * (EYE_H / 2));  // each lid covers this many rows from its edge
-  if (e->open <= 0.06f) {  // closed (asleep, or mid-blink): one solid line across the whole eye
+static uint16_t pixel(const prep_t *p, int x, int y) {
+  const int ir = p->ir;
+  if (p->closed) {  // closed (asleep, or mid-blink): one solid line across the whole eye
     int ex = x - EYE_W / 2;
-    return (y >= EYE_H / 2 - 4 && y < EYE_H / 2 + 4 && ex * ex < 110 * 110) ? e->color : 0;
+    return (y >= EYE_H / 2 - 4 && y < EYE_H / 2 + 4 && ex * ex < 110 * 110) ? p->color : 0;
   }
-  if (y < lid || y >= EYE_H - lid) return 0;
-  int dx = x - cx, dy = y - cy, d2 = dx * dx + dy * dy;
+  int dx = x - p->cx, dy = y - p->cy, d2 = dx * dx + dy * dy;
+  if (p->shape == EYE_HEART) {  // (u² + v² - 1)³ - u²v³ <= 0 with u = dx/k, v = 1/4 - dy/k, both sides times k⁶
+    int64_t k = p->k, u = dx, v = k / 4 - dy, a = u * u + v * v - k * k;
+    return a * a * a - u * u * v * v * v * k <= 0 ? p->color : 0;
+  }
+  if (p->shape == EYE_ARC) {  // the top of a ring, 16 px thick: a closed, smiling eye
+    int ay = y - (p->cy + ir / 2), r2 = dx * dx + ay * ay, ro = ir, ri = ir - 16;
+    return ay < -ir / 3 && r2 <= ro * ro && r2 >= ri * ri ? p->color : 0;
+  }
   if (d2 > ir * ir) return 0;
-  int hx = x - (cx - ir / 3), hy = y - (cy - ir / 3);  // the highlight, up and left of the pupil
-  if (hx * hx + hy * hy <= hl * hl) return eye_rgb(255, 255, 255);
-  if (d2 <= pr * pr) return 0;
-  return d2 >= (ir - 4) * (ir - 4) ? eye_rgb(20, 20, 30) : e->color;
+  // The upper lid, slanted; the lower lid, raised in a curve that is highest in the middle
+  int top = p->lid + (p->slant * (ir + p->side * dx) >> 10);
+  int bottom = EYE_H - p->lid - (ir ? p->lower * (ir * ir - dx * dx) / (ir * ir) : 0);
+  if (y < top || y >= bottom) return 0;
+  int hx = x - (p->cx - ir / 3), hy = y - (p->cy - ir / 3);  // the highlight, up and left of the pupil
+  if (hx * hx + hy * hy <= p->hl * p->hl) return p->white;
+  if (d2 <= p->pr * p->pr) return 0;
+  return d2 >= (ir - 4) * (ir - 4) ? p->rim : p->color;
 }
 
 void eye_draw_rows(const eye_look_t *e, eye_mount_t mount, int y0, int rows, uint16_t *out) {
+  prep_t pr;
+  prepare(e, &pr);
   for (int yp = y0; yp < y0 + rows; yp++) {
     uint16_t *p = out + (yp - y0) * EYE_W;
     for (int xp = 0; xp < EYE_W; xp++) {
       int x = xp, y = yp;  // panel (xp, yp) -> upright picture (x, y)
       if (mount == EYE_HEADER_RIGHT) { x = EYE_W - 1 - yp; y = xp; }
       else if (mount == EYE_HEADER_LEFT) { x = yp; y = EYE_H - 1 - xp; }
-      p[xp] = pixel(e, x, y);
+      p[xp] = pixel(&pr, x, y);
     }
   }
 }

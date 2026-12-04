@@ -9,6 +9,9 @@
 #define ADP_KEY 44            // unpadded base64url of a 32-byte Ed25519 public key, plus NUL
 #define ADP_CHALLENGES 8      // outstanding request challenges; the spec allows up to 512
 #ifndef ADP_MAX_FRAME
+// S007: the expression names, in the protocol's order, and where the eyes may look
+extern const char *const adp_expressions[16];
+extern const char *const adp_looks[5];
 #define ADP_MAX_FRAME 16384   // largest frame received; display.text needs about 6 KiB, speaker.play about 1 MiB
 #endif
 #define ADP_MAX_SNAPSHOT (1024 * 1024)  // largest JPEG sent (S003): fits the profile's 2,200,000-byte message
@@ -27,6 +30,9 @@ typedef struct {
   const char *platform;
   // display.text, advertised only when set. Returns 0 when shown.
   int (*show_text)(const char *text, void *user);
+  // S007 display.expression, advertised only when set, with every name in adp_expressions: the owner's grant.
+  // intensity 0..1, duration_ms 0..600000 (0 holds it), look "" when not given. Returns 0 when shown.
+  int (*express)(const char *name, float intensity, int duration_ms, const char *look, void *user);
   // camera.snapshot, advertised only when set: the owner's camera grant and a working capture sign.
   // Shows the sign, takes one JPEG (*jpeg malloc'd, at most ADP_MAX_SNAPSHOT bytes) and returns 0.
   int (*snapshot)(unsigned char **jpeg, size_t *len, void *user);
