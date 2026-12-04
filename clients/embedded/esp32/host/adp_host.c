@@ -91,6 +91,19 @@ static int styled(const char *text, const char *style, int duration_ms, const ch
   return 0;
 }
 
+static int picture(const unsigned char *jpeg, size_t len, int duration_ms, const char *animation, void *user) {
+  fprintf(stderr, "JPEG %d %s %zu\n", duration_ms, *animation ? animation : "-", len);
+  return 0;
+}
+
+static int video(unsigned char *clip, size_t len, int fps, bool loop, void *user) {
+  int n = 0;
+  for (size_t at = 0; at < len; n++) at = adp_mjpeg_next(clip, len, at);
+  fprintf(stderr, "VIDEO %d %s %d pictures\n", fps, loop ? "loop" : "once", n);
+  free(clip);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   unsigned char seed[32], pk[32], sk[64];
   size_t n = 0;
@@ -155,6 +168,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[i], "expression") || !strcmp(argv[i], "styled")) adp.animations = host_animations, adp.animation_count = 7;
     if (!strcmp(argv[i], "secure")) adp.secure = true;
     if (!strcmp(argv[i], "speaker")) adp.play = play;
+    if (!strcmp(argv[i], "picture")) adp.show_picture = picture, adp.play_video = video, adp.animations = host_animations, adp.animation_count = 7;
     if (!strcmp(argv[i], "microphone")) adp.microphone = true;
     if (!strcmp(argv[i], "listen")) adp.wake_phrase = "hey bruce";
     if (!strcmp(argv[i], "network")) {

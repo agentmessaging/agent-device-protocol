@@ -154,7 +154,7 @@ case "$cmd" in
     # A round 240 px face: fill the square, then lower the quality until the clip is at most 1 MiB
     for q in 5 8 12 18 25 31; do
       ffmpeg -loglevel error -y -i "$2" -t 20 -an -vf "fps=$fps,scale=240:240:force_original_aspect_ratio=increase,crop=240:240" \
-        -q:v "$q" -f mjpeg "$tmp/clip.mjpeg" || die "ffmpeg could not read $2"
+        -pix_fmt yuvj420p -q:v "$q" -f mjpeg "$tmp/clip.mjpeg" || die "ffmpeg could not read $2"
       [ "$(wc -c < "$tmp/clip.mjpeg")" -le 1048576 ] && break
     done
     [ "$(wc -c < "$tmp/clip.mjpeg")" -le 1048576 ] || die "Still over 1 MiB: use a shorter clip or a lower fps"

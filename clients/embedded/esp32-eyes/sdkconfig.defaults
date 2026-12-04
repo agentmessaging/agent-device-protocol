@@ -5,3 +5,8 @@ CONFIG_FREERTOS_HZ=1000
 # Powered through the main board's 5V: its Wi-Fi dips the supply, and a brownout reset stopped the eyes on the first colour
 CONFIG_ESP_BROWNOUT_DET=n
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160=y
+# PSRAM where the board has it (pictures and video); a board without it still starts
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_MEMTEST=n

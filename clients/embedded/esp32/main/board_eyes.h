@@ -2,6 +2,7 @@
 // (clients/embedded/esp32-eyes). Without ADP_EYES every call is a no-op.
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include "sdkconfig.h"
 
 #if CONFIG_ADP_EYES
@@ -19,6 +20,10 @@ extern const char *const adp_eyes_icons[];
 // S008 display.text on the eyes: one "TEXT <style> <durationMs> <animation or -> <text>" line, text on one line, at most 200 bytes
 int adp_eyes_text(const char *text, const char *style, int duration_ms, const char *animation, void *user);
 extern const char *const adp_eyes_text_styles[3];
+// S010: a JPEG on both eyes ("JPEG <durationMs> <animation or -> <length>" and the bytes), and MJPEG clips played
+// picture by picture at their pace; the clip is the board's to free.
+int adp_eyes_picture(const unsigned char *jpeg, size_t len, int duration_ms, const char *animation, void *user);
+int adp_eyes_video(unsigned char *clip, size_t len, int fps, bool loop, void *user);
 extern const int adp_eyes_icon_count;
 #else
 static inline void adp_eyes_init(void) {}

@@ -25,6 +25,7 @@ typedef struct {
   int eye;
   // S009: the whole picture moved, scaled (32 = normal; 0 means 32) and faded (0..256; 0 means 256)
   int move_dx, move_dy, move_scale, move_fade;
+  const uint16_t *picture;  // S010: 240 x 240 in the panel's colour order, upright, in place of the eye; NULL none
 } eye_look_t;
 
 enum { EYE_ROUND, EYE_ARC };

@@ -5,7 +5,9 @@
 // S007 expressions: "EXPR <name> <intensity 0-100> <durationMs, 0 holds it> <look or -> [<emoji or ->]". With an
 // emoji the eyes become that icon. S008 text: "TEXT <fit|ticker|number> <durationMs> <text to the end of the line>".
 // S009: EXPR takes the animation (or -) after the emoji; TEXT is "TEXT <style> <durationMs> <animation or -> <text>".
-// At power-on the eyes show every expression, every icon and each text style once.
+// S010: "JPEG <durationMs> <animation or -> <length>", then that many bytes: a picture (a video is one per frame).
+// The link runs at 2 Mbit/s, for pictures. At power-on the eyes show every expression, icon and text style once,
+// and a picture. 🔥 is a fire computed here, with smoke, in place of the emoji.
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +17,9 @@
 #include "icons.h"
 #include "text.h"
 #include "motion.h"
+#include "picture.h"
+#include "fire.h"
+#include "esp_heap_caps.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "driver/uart.h"
@@ -61,6 +66,12 @@ static struct {
   char text[TEXT_MAX + 1];
   unsigned seq;
 } text_req;
+// S010: the JPEG received, waiting for the drawing loop; a picture that comes while one waits is skipped (a video
+// drops frames rather than slowing down)
+static uint8_t *jpeg;
+static volatile size_t jpeg_len;  // non-zero: waiting
+static int jpeg_ms, jpeg_anim;
+#define LINK_BAUD 2000000
 static const char *LOOKS[] = {"center", "left", "right", "up", "down"};
 static const float LOOK_XY[5][2] = {{0, 0}, {-0.8f, 0}, {0.8f, 0}, {0, -0.6f}, {0, 0.6f}};
 enum { IDLE, HEAR, THINK, TALK, SLEEP, SETUP };
@@ -128,9 +139,9 @@ static void displays_init(void) {
 
 // The link: "EYES <state>" lines; anything else (the main board's boot text) is ignored
 static void link_task(void *arg) {
-  uart_config_t c = {.baud_rate = 115200, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE,
+  uart_config_t c = {.baud_rate = LINK_BAUD, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE,
                      .stop_bits = UART_STOP_BITS_1, .flow_ctrl = UART_HW_FLOWCTRL_DISABLE, .source_clk = UART_SCLK_DEFAULT};
-  esp_err_t err = uart_driver_install(UART_NUM_1, 512, 0, 0, NULL, 0);
+  esp_err_t err = uart_driver_install(UART_NUM_1, 16384, 0, 0, NULL, 0);
   if (!err) err = uart_param_config(UART_NUM_1, &c);
   if (!err) err = uart_set_pin(UART_NUM_1, UART_PIN_NO_CHANGE, PIN_LINK_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
   if (err) ESP_LOGE(TAG, "link on GPIO%d did not start: %s", PIN_LINK_RX, esp_err_to_name(err));
@@ -171,6 +182,26 @@ static void link_task(void *arg) {
       heard_at = esp_timer_get_time();
       continue;
     }
+    int len;
+    if (!strncmp(line, "JPEG ", 5) && sscanf(line + 5, "%d %7s %d", &ms, anim, &len) == 3 && len > 0 && len <= PICTURE_MAX) {
+      bool take = jpeg && !jpeg_len;
+      int got = 0;
+      static uint8_t skip[512];
+      while (got < len) {  // the bytes follow at once; a pause of 300 ms means they were lost
+        int want = len - got;
+        if (!take && want > (int)sizeof skip) want = sizeof skip;
+        int r = uart_read_bytes(UART_NUM_1, take ? jpeg + got : skip, want, pdMS_TO_TICKS(300));
+        if (r <= 0) break;
+        got += r;
+      }
+      bytes += got;
+      if (take && got == len) {
+        jpeg_ms = ms, jpeg_anim = animation_index(anim);
+        jpeg_len = len;
+        heard_at = esp_timer_get_time();
+      }
+      continue;
+    }
     char style[8];
     int at = 0;
     if (!strncmp(line, "TEXT ", 5) && sscanf(line + 5, "%7s %d %7s %n", style, &ms, anim, &at) == 3 && at &&
@@ -204,7 +235,17 @@ static float rnd(float a, float b) { return a + (b - a) * (esp_random() % 1000) 
 
 void app_main(void) {
   displays_init();
+  jpeg = heap_caps_malloc(PICTURE_MAX, MALLOC_CAP_SPIRAM);
+  uint16_t *picture = heap_caps_malloc(EYE_W * EYE_H * 2, MALLOC_CAP_SPIRAM);
+  if (!jpeg || !picture) ESP_LOGW(TAG, "no PSRAM: no pictures");
+  if (!picture) free(jpeg), jpeg = NULL;
   xTaskCreate(link_task, "link", 3072, NULL, 5, NULL);
+  if (picture) {  // the decoder works on this board: the showcase's picture, once
+    extern const uint8_t jpg0[] asm("_binary_showcase_jpg_start"), jpg1[] asm("_binary_showcase_jpg_end");
+    int64_t t0 = esp_timer_get_time();
+    int rc = picture_decode(jpg0, jpg1 - jpg0, picture);
+    ESP_LOGI(TAG, "picture check: %d in %d ms", rc, (int)((esp_timer_get_time() - t0) / 1000));
+  }
   uint16_t *buf[2] = {heap_caps_malloc(EYE_W * BAND * 2, MALLOC_CAP_DMA), heap_caps_malloc(EYE_W * BAND * 2, MALLOC_CAP_DMA)};
   // The person sees eye 0 on the left; its side towards the other eye is +x in the upright picture
   // The side towards the other eye is +x in the upright picture for the left eye, -x for the right one
@@ -220,7 +261,11 @@ void app_main(void) {
   static const struct { int style; const char *text; int ms, anim; } SHOW_TEXT[] = {
       {TEXT_NUMBER, "33%", 2500, ANIM_PULSE}, {TEXT_FIT, "WHAT!!", 2500, ANIM_SHAKE}, {TEXT_FIT, "OMG", 2500, ANIM_BOUNCE},
       {TEXT_TICKER, "BREAKING NEWS", 12000, ANIM_NONE}};
-  enum { SHOWCASE_END = EXPRESSIONS + ICON_COUNT + 4 };
+  enum { SHOWCASE_TEXT = EXPRESSIONS + ICON_COUNT + 4, SHOWCASE_END = SHOWCASE_TEXT + 1 };  // then one picture
+  extern const uint8_t showcase_jpg[] asm("_binary_showcase_jpg_start"), showcase_end[] asm("_binary_showcase_jpg_end");
+  bool pic_on = false;
+  int64_t pic_until = 0;
+  int pic_anim = ANIM_NONE;
   static text_t text;  // the text shown when text_on
   bool text_on = false;
   int64_t text_until = 0;
@@ -231,9 +276,14 @@ void app_main(void) {
   int64_t item_since = 0;                     // when what is shown now started, for its motion
   bool demo = false;  // what is shown comes from the power-on showcase, which plays even without the link
   const int LOVE = expression_index("love");
-  int heart = -1;
-  for (int i = 0; i < ICON_COUNT; i++)
+  int heart = -1, flames = -1;
+  for (int i = 0; i < ICON_COUNT; i++) {
     if (!strcmp(ICONS[i].name, "\xe2\x9d\xa4\xef\xb8\x8f")) heart = i;  // ❤️
+    if (!strcmp(ICONS[i].name, "\xf0\x9f\x94\xa5")) flames = i;  // 🔥
+  }
+  static fire_t fire;
+  int64_t fire_at = 0;  // the fire's own clock: one step a 30th of a second, whatever the frame rate
+  bool burning = false;
   int showcase = 0;  // the next step of the power-on showcase: the expressions, then the icons
   int which = 0;
   // A restart that was not a power-on (a brownout, a crash): one magenta screen, so it shows without a computer
@@ -304,24 +354,47 @@ void app_main(void) {
     } else if (expr >= 0 && expr_until && now > expr_until) {
       expr = -1;
     }
-    if (!text_on && expr < 0 && showcase >= EXPRESSIONS + ICON_COUNT && showcase < SHOWCASE_END) {  // then the text
+    // A picture replaces the expression and the text; a new expression or text replaces the picture
+    bool fresh_pic = jpeg_len != 0;
+    if (fresh_pic || (!pic_on && !text_on && expr < 0 && showcase == SHOWCASE_TEXT && picture)) {
+      const uint8_t *src = fresh_pic ? jpeg : showcase_jpg;
+      size_t n = fresh_pic ? jpeg_len : (size_t)(showcase_end - showcase_jpg);
+      int ms = fresh_pic ? jpeg_ms : 4000;
+      int64_t t0 = esp_timer_get_time();
+      int rc = picture ? picture_decode(src, n, picture) : -99;
+      if (!rc) {
+        pic_on = true, pic_until = ms ? now + ms * 1000LL : 0, item_since = now;
+        pic_anim = fresh_pic && jpeg_anim >= 0 ? jpeg_anim : fresh_pic ? ANIM_NONE : ANIM_FLOAT;
+        expr = -1, text_on = false, demo = !fresh_pic;
+        if (fresh_pic) showcase = SHOWCASE_END;
+      }
+      if (!fresh_pic) showcase = SHOWCASE_END;
+      static int told;
+      if (told++ < 3) ESP_LOGI(TAG, "picture %u bytes: %d in %d ms", (unsigned)n, rc, (int)((esp_timer_get_time() - t0) / 1000));
+      jpeg_len = 0;
+    } else if (pic_on && pic_until && now > pic_until) {
+      pic_on = false;
+    }
+    if (fresh || fresh_text) pic_on = false;
+    if (!text_on && !pic_on && expr < 0 && showcase >= EXPRESSIONS + ICON_COUNT && showcase < SHOWCASE_TEXT) {  // then the text
       int k = showcase++ - EXPRESSIONS - ICON_COUNT;
       text_set(&text, SHOW_TEXT[k].style, SHOW_TEXT[k].text, now);
       text_on = true, text_until = now + SHOW_TEXT[k].ms * 1000LL, demo = true;
       text_anim = SHOW_TEXT[k].anim, item_since = now;
     }
-    if (!text_on && expr < 0 && showcase < EXPRESSIONS + ICON_COUNT) {  // power-on: every expression 1.2 s, icon 1 s
+    if (!text_on && !pic_on && expr < 0 && showcase < EXPRESSIONS + ICON_COUNT) {  // power-on: every expression 1.2 s, icon 1 s
       bool face = showcase < EXPRESSIONS;
       expr = face ? showcase : 0, expr_icon = face ? -1 : showcase - EXPRESSIONS, expr_k = 100, expr_look = -1;
-      expr_until = now + (face ? 1200000 : 1000000);  // an icon long enough to see it move
+      expr_until = now + (face ? 1200000 : expr_icon == flames ? 4000000 : 1000000);  // an icon long enough to see it move
       showcase++, demo = true;
       expr_anim = -1, item_since = now;
     }
     if (expr < 0) expr_icon = -1;
-    if (expr < 0 && !text_on) demo = false;
+    if (expr < 0 && !text_on && !pic_on) demo = false;
     // The board's own states clear what the link sent; the showcase's last item still plays to its end
-    if ((s == SLEEP || s == SETUP) && !demo) expr = -1, expr_icon = -1, text_on = false;
+    if ((s == SLEEP || s == SETUP) && !demo) expr = -1, expr_icon = -1, text_on = false, pic_on = false;
     bool texting = text_on && s != HEAR;  // the listening sign comes first
+    bool showing = pic_on && s != HEAR;
     if (texting) text_frame(&text, now);
     float t = now / 1e6f;
     eye_target_t g[2];
@@ -362,14 +435,27 @@ void app_main(void) {
     int shown = expr_icon >= 0 ? expr_icon : expr == LOVE ? heart : -1;  // love is the ❤️ emoji
     if (shown != last_shown) icon_since = now, last_shown = shown;  // the motion starts when the icon appears
     bool icon = expr >= 0 && shown >= 0 && s != HEAR;  // the listening sign comes first
+    bool was_burning = burning;
+    burning = icon && shown == flames && picture && !showing;
+    if (burning) {
+      if (!was_burning) {  // lit before it shows
+        fire_start(&fire, esp_random());
+        for (int k = 0; k < 60; k++) fire_step(&fire);
+        fire_at = now;
+      }
+      for (int k = 0; fire_at < now && k < 4; k++) fire_step(&fire), fire_at += 33333;
+      if (fire_at < now) fire_at = now;  // a slow frame: the fire does not race to catch up
+      fire_draw(&fire, picture);
+    }
     // S009: what is shown moves as the controller asked; else an icon as suits it, eyes and text stay still
-    int kind = texting ? text_anim : expr < 0 || s == HEAR ? ANIM_NONE : expr_anim >= 0 ? expr_anim
-               : icon ? icon_animation(ICONS[shown].name) : ANIM_NONE;
+    int kind = showing ? pic_anim : texting ? text_anim : expr < 0 || s == HEAR ? ANIM_NONE : expr_anim >= 0 ? expr_anim
+               : burning ? ANIM_NONE : icon ? icon_animation(ICONS[shown].name) : ANIM_NONE;
     motion_t motion;
-    animation_at(kind, (int)((now - (icon && expr_anim < 0 && !texting ? icon_since : item_since)) / 1000), &motion);
+    animation_at(kind, (int)((now - (icon && expr_anim < 0 && !texting && !showing ? icon_since : item_since)) / 1000), &motion);
     for (int i = 0; i < 2; i++) {
       e[i].overlay = texting ? text_pixel : NULL, e[i].overlay_ctx = &text, e[i].eye = i == LEFT ? 0 : 1;
-      e[i].icon = icon ? ICONS[shown].px : NULL;
+      e[i].icon = icon && !burning ? ICONS[shown].px : NULL;
+      e[i].picture = showing || burning ? picture : NULL;
       e[i].icon_palette = icon ? ICONS[shown].palette : NULL;
       e[i].move_dx = motion.dx, e[i].move_dy = motion.dy, e[i].move_scale = motion.scale, e[i].move_fade = motion.fade;
       bool blink = !icon && blink_frames > 0 && g[i].shape == EYE_ROUND && g[i].open > 0.2f;

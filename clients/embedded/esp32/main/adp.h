@@ -16,6 +16,9 @@ extern const char *const adp_looks[5];
 #endif
 #define ADP_MAX_SNAPSHOT (1024 * 1024)  // largest JPEG sent (S003): fits the profile's 2,200,000-byte message
 #define ADP_MAX_PLAY (384 * 1024)       // speaker.play WAV (capabilities.md)
+#define ADP_MAX_PICTURE (256 * 1024)    // display.image (capabilities.md)
+#define ADP_MAX_VIDEO (1024 * 1024)     // display.video, S010
+#define ADP_MAX_VIDEO_FRAMES 900
 #define ADP_MAX_AUDIO (640 * 1024)      // audio event WAV: 20 s of 16 kHz mono (reverse.md)
 #define ADP_NETWORKS 8                  // Wi-Fi networks a board keeps (S005)
 
@@ -49,6 +52,12 @@ typedef struct {
   // camera.snapshot, advertised only when set: the owner's camera grant and a working capture sign.
   // Shows the sign, takes one JPEG (*jpeg malloc'd, at most ADP_MAX_SNAPSHOT bytes) and returns 0.
   int (*snapshot)(unsigned char **jpeg, size_t *len, void *user);
+  // S010 display.image on a face, advertised only when set: one JPEG (FFD8..FFD9 checked, at most 256 KiB), shown
+  // for duration_ms (0 holds it) with the animation ("" when not given). Returns 0 when shown.
+  int (*show_picture)(const unsigned char *jpeg, size_t len, int duration_ms, const char *animation, void *user);
+  // S010 display.video, advertised only when set: an MJPEG clip, checked picture by picture (adp_mjpeg_next). The
+  // board owns clip and frees it. Returns 0 when the clip starts.
+  int (*play_video)(unsigned char *clip, size_t len, int fps, bool loop, void *user);
   // speaker.play, advertised only when set: the owner's speaker grant. Plays one WAV (RIFF/WAVE checked,
   // at most ADP_MAX_PLAY bytes) to the end and returns 0, with *played false when it played nothing
   // because a person is talking at the device.
@@ -111,3 +120,7 @@ void adp_secure_keys(const unsigned char shared[32], const unsigned char *hello,
                      unsigned char device_to_controller[32]);
 // Encrypts one message with the next sending counter: ciphertext then 16-byte tag, malloc'd.
 int adp_secure_seal(adp_t *adp, const unsigned char *in, size_t len, unsigned char **out, size_t *out_len);
+
+// S010: the end of the JPEG picture that starts at clip[at] (FFD8), or 0 when there is none. An FFD9 inside a marker
+// segment (a thumbnail) does not end it, as videoBytes() in packages/sdk/capabilities.mjs reads it.
+size_t adp_mjpeg_next(const unsigned char *clip, size_t len, size_t at);

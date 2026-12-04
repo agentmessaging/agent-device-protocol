@@ -45,14 +45,14 @@ test("the C core signs byte for byte like the SDK", { skip }, () => {
   assert.deepEqual(open(packet, key), body);
 });
 
-async function connect(t, { agent = AGENT, pinned = AGENT, display = true, camera = false, secure = false, isHome, speaker = false, microphone = false, listen = false, network = false, expression = false, styled = false, onAudio } = {}) {
+async function connect(t, { agent = AGENT, pinned = AGENT, display = true, camera = false, secure = false, isHome, speaker = false, microphone = false, listen = false, network = false, expression = false, styled = false, picture = false, onAudio } = {}) {
   const owner = identity();
   const deviceKey = run(["key", SEED]);
   const hub = new ReverseHub({ identity: owner, getDevices: () => ({ [deviceKey]: { agent: pinned } }), ...(isHome ? { isHome } : {}), ...(onAudio ? { onAudio } : {}) });
   hub.server.listen(0, "127.0.0.1");
   await once(hub.server, "listening");
   const origin = "http://127.0.0.1:" + hub.server.address().port;
-  const child = spawn(bin, ["bridge", SEED, owner.key, agent, ...(display ? ["display"] : []), ...(camera ? ["camera"] : []), ...(secure ? ["secure"] : []), ...(speaker ? ["speaker"] : []), ...(microphone ? ["microphone"] : []), ...(listen ? ["listen"] : []), ...(network ? ["network"] : []), ...(expression ? ["expression"] : []), ...(styled ? ["styled"] : [])]);
+  const child = spawn(bin, ["bridge", SEED, owner.key, agent, ...(display ? ["display"] : []), ...(camera ? ["camera"] : []), ...(secure ? ["secure"] : []), ...(speaker ? ["speaker"] : []), ...(microphone ? ["microphone"] : []), ...(listen ? ["listen"] : []), ...(network ? ["network"] : []), ...(expression ? ["expression"] : []), ...(styled ? ["styled"] : []), ...(picture ? ["picture"] : [])]);
   const shown = [], refused = [];
   createInterface({ input: child.stderr }).on("line", (l) => shown.push(l));
   // Stands in for the ESP32's Wi-Fi and WebSocket: one frame per line each way ("T text" or "B hex" when secure)
@@ -281,6 +281,34 @@ test("the C core offers display.text styles and its own bound, and passes the st
   for (const bad of [{ text: "x".repeat(201) }, { text: "hi", style: "marquee" }, { text: "hi", durationMs: -1 }, { text: "hi", font: "x" }, { text: "hi", animation: "spin" }])
     assert.equal((await show(bad)).error, "invalid_arguments", JSON.stringify(bad));
   assert.deepEqual(s.shown, ["TEXT number 2000 - 33%", "TEXT fit 4000 - WHAT!!", "TEXT fit 4000 bounce OMG"]);
+});
+
+test("the C core shows JPEG pictures for a while and plays MJPEG clips (S010)", { skip }, async (t) => {
+  const s = await connect(t, { secure: true, display: false, picture: true, isHome: () => true });
+  await once(s.hub, "connected");
+  const reg = await call(s.endpoint, s.owner, s.deviceKey);
+  const img = reg.capabilityDefinitions["display.image"], vid = reg.capabilityDefinitions["display.video"];
+  assert.deepEqual(img.args.properties.mime.enum, ["image/jpeg"]);  // a face that decodes JPEG only
+  assert.deepEqual(vid, builtinCapabilities["display.video"]);
+  assert.deepEqual(Object.keys(img.args.properties).sort(), Object.keys(builtinCapabilities["display.image"].args.properties).sort());
+  assert.equal(reg.permissions["display.video"], true);
+  // An APP0 segment hiding FFD9, then a scan; the same pictures as tests/pictures-video.test.mjs
+  const pic = (n) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x06, 0xff, 0xd9, n, 0, 0xff, 0xda, 0x00, 0x04, 1, 2, 0x12, 0xff, 0x00, n, 0xff, 0xd9]);
+  const b64 = (...p) => Buffer.concat(p).toString("base64");
+  const invoke = (capability, args) => exchange(s.endpoint, s.owner, s.deviceKey, { type: "invoke", capability, args }, "result");
+  assert.deepEqual((await invoke("display.image", { mime: "image/jpeg", data: b64(pic(1)) })).value, { shown: true });
+  assert.deepEqual((await invoke("display.image", { mime: "image/jpeg", data: b64(pic(2)), durationMs: 0, animation: "float" })).value, { shown: true });
+  assert.deepEqual((await invoke("display.video", { mime: "video/x-motion-jpeg", data: b64(pic(1), pic(2), pic(3)), fps: 12, loop: true })).value, { shown: true });
+  for (const [c, bad] of [
+    ["display.image", { mime: "image/png", data: b64(pic(1)) }],
+    ["display.image", { mime: "image/jpeg", data: Buffer.from("not a picture").toString("base64") }],
+    ["display.image", { mime: "image/jpeg", data: b64(pic(1)), animation: "spin" }],
+    ["display.video", { mime: "video/x-motion-jpeg", data: b64(pic(1), Buffer.from([1, 2])), fps: 12 }],
+    ["display.video", { mime: "video/x-motion-jpeg", data: b64(pic(1)), fps: 31 }],
+    ["display.video", { mime: "video/x-motion-jpeg", data: b64(pic(1)) }],
+  ])
+    assert.equal((await invoke(c, bad)).error, "invalid_arguments", JSON.stringify(bad));
+  assert.deepEqual(s.shown, ["JPEG 4000 - 22", "JPEG 0 float 22", "VIDEO 12 loop 3 pictures"]);
 });
 
 test("the C core stores Wi-Fi networks through /v1/secure and never answers with a password (S005)", { skip }, async (t) => {

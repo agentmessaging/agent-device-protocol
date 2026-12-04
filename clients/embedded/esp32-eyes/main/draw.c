@@ -13,6 +13,7 @@ typedef struct {
   uint16_t color, white, rim;
   const uint8_t *icon;
   const uint16_t *icon_palette;
+  const uint16_t *picture;
   int move_dx, move_dy, move_scale, move_fade;
   uint16_t (*overlay)(const void *ctx, int eye, int x, int y);
   const void *overlay_ctx;
@@ -28,7 +29,7 @@ static void prepare(const eye_look_t *e, prep_t *p) {
   p->slant = (int)(slant * 0.8f * 1024), p->side = (e->tilt < 0 ? -1 : 1) * (e->inner < 0 ? -1 : 1);
   p->lower = (int)(e->lower * e->iris * 1.4f);
   p->color = e->color, p->white = eye_rgb(255, 255, 255), p->rim = eye_rgb(20, 20, 30);
-  p->icon = e->icon, p->icon_palette = e->icon_palette;
+  p->icon = e->icon, p->icon_palette = e->icon_palette, p->picture = e->picture;
   p->move_dx = e->move_dx, p->move_dy = e->move_dy, p->move_scale = e->move_scale > 0 ? e->move_scale : 32;
   p->move_fade = e->move_fade > 0 && e->move_fade < 256 ? e->move_fade : 256;
   p->overlay = e->overlay, p->overlay_ctx = e->overlay_ctx, p->eye = e->eye;
@@ -38,6 +39,7 @@ static void prepare(const eye_look_t *e, prep_t *p) {
 static uint16_t pixel(const prep_t *p, int x, int y) {
   const int ir = p->ir;
   if (p->overlay) return p->overlay(p->overlay_ctx, p->eye, x, y);
+  if (p->picture) return p->picture[y * EYE_W + x];
   if (p->icon) {  // 120 x 120, two pixels a byte (left in the high nibble), drawn twice as big
     int i = (y >> 1) * (EYE_W / 2) + (x >> 1);
     return p->icon_palette[i & 1 ? p->icon[i >> 1] & 15 : p->icon[i >> 1] >> 4];
