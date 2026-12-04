@@ -12,6 +12,7 @@ export type Capability =
   | "camera.snapshot"
   | "display.text"
   | "display.image"
+  | "display.video"
   | "display.expression"
   | "speaker.say"
   | `custom.${string}`;

@@ -79,3 +79,7 @@ The owner asked for the toy's eyes to work as screens for a moment (numbers, sho
 ## 2026-12-04 — S009 animation
 
 The owner asked for an optional animation on anything the face shows, or none to keep it plain. [S009](specs/S009-face-animation.md) adds `animation` to `display.expression` and `display.text`, checked against the device's own list. Tests on a computer.
+
+## 2026-12-04 — S010 pictures and video
+
+The owner asked for pictures and video on the toy's eyes and approved the work the same day. [S010](specs/S010-pictures-and-video-on-a-face.md) gives `display.image` an optional `durationMs` and `animation` on a face, and adds `display.video`, a short MJPEG clip of at most 1 MiB. The reference controller has `device_play_video`; `adp-device.sh play-video` makes a clip from any video with ffmpeg. Tests on a computer.

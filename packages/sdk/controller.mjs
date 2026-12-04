@@ -6,6 +6,8 @@ import {
   checkExpression,
   checkText,
   checkAnimation,
+  checkImage,
+  videoBytes,
   validateSchema,
   validateArguments,
   imageBytes,
@@ -284,12 +286,13 @@ export class Controller {
     if (!definition) throw new Error("Unknown capability");
     if (!builtinCapabilities[capability]) validateSchema(definition.args);
     validateArguments(definition.args, args);
-    if (capability === "display.image") imageBytes(args);
+    if (capability === "display.image") imageBytes(args), checkImage(d.definitions?.[capability], args);
+    if (capability === "display.video") videoBytes(args);
     if (capability === "speaker.play") audioBytes(args);
     if (capability === "display.expression")
       checkExpression(d.definitions?.[capability], args);
     if (capability === "display.text") checkText(d.definitions?.[capability], args);
-    if (capability === "display.text" || capability === "display.expression")
+    if (["display.text", "display.expression", "display.image"].includes(capability))
       checkAnimation(d.definitions?.[capability], args);
     const guard =
       definition.activation === "any" ? null : this.guard(a, d, signal);

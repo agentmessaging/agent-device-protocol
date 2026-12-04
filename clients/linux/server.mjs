@@ -3,6 +3,7 @@ import { sameChange } from "../../packages/sdk/changes.mjs";
 import {
   builtinCapabilities,
   PLAIN_TEXT,
+  PLAIN_IMAGE,
   validateArguments,
   imageBytes,
   audioBytes,
@@ -125,8 +126,8 @@ export function bridge(
         for (const name of OUTPUTS) {
           if (peer.outputs?.[name] === true && outputReady(name)) {
             capabilities.push(name);
-            // S008 styles are for faces that draw them; this screen shows plain text
-            definitions[name] = name === "display.text" ? PLAIN_TEXT : builtinCapabilities[name];
+            // S008 styles and S010 durations are for faces; this screen shows plain text and pictures
+            definitions[name] = name === "display.text" ? PLAIN_TEXT : name === "display.image" ? PLAIN_IMAGE : builtinCapabilities[name];
           }
         }
         for (const name of Object.keys(definitions))
