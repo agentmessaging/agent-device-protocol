@@ -10,6 +10,8 @@ export const EXPRESSIONS = Object.freeze([
 ]);
 export const LOOKS = Object.freeze(["center", "left", "right", "up", "down"]);
 export const TEXT_STYLES = Object.freeze(["fit", "ticker", "number"]);
+/** S009: how what a face shows moves; none keeps it still */
+export const ANIMATIONS = Object.freeze(["none", "pulse", "bounce", "fade", "shake", "float", "rise"]);
 /** display.text as a screen without S008 styles advertises it: text only, shown until the next call */
 export const PLAIN_TEXT = Object.freeze({
   activation: "active",
@@ -26,6 +28,7 @@ export const builtinCapabilities = Object.freeze({
         text: { type: "string", maxLength: 4096 },
         style: { type: "string", enum: TEXT_STYLES, maxLength: 8 },
         durationMs: { type: "integer", minimum: 0, maximum: 600000 },
+        animation: { type: "string", enum: ANIMATIONS, maxLength: 8 },
       }),
       required: ["text"],
     },
@@ -76,6 +79,7 @@ export const builtinCapabilities = Object.freeze({
         durationMs: { type: "integer", minimum: 0, maximum: 600000 },
         look: { type: "string", enum: LOOKS, maxLength: 8 },
         icon: { type: "string", maxLength: 32 },
+        animation: { type: "string", enum: ANIMATIONS, maxLength: 8 },
       }),
       required: ["expression"],
     },
@@ -105,6 +109,16 @@ export function checkExpression(definition, args) {
  * enum, and text no longer than its own bound. A number is digits with - . , : % and spaces. No definition: the
  * device decides.
  */
+/**
+ * S009: an animation goes only to a device whose definition lists it as the enum of animation. No definition: the
+ * device decides.
+ */
+export function checkAnimation(definition, args) {
+  if (args.animation === undefined || !definition) return;
+  const offered = definition.args?.properties?.animation?.enum;
+  if (!(Array.isArray(offered) && offered.includes(args.animation)))
+    throw new Error("Animation is not offered by the device");
+}
 export function checkText(definition, args) {
   if (args.style === "number" && !/^(?=.*[0-9])[0-9 .,:%-]{1,12}$/.test(args.text))
     throw new Error("Number text must be digits with - . , : % or spaces, at most 12");

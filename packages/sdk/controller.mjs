@@ -5,6 +5,7 @@ import {
   builtinCapabilities,
   checkExpression,
   checkText,
+  checkAnimation,
   validateSchema,
   validateArguments,
   imageBytes,
@@ -288,6 +289,8 @@ export class Controller {
     if (capability === "display.expression")
       checkExpression(d.definitions?.[capability], args);
     if (capability === "display.text") checkText(d.definitions?.[capability], args);
+    if (capability === "display.text" || capability === "display.expression")
+      checkAnimation(d.definitions?.[capability], args);
     const guard =
       definition.activation === "any" ? null : this.guard(a, d, signal);
     try {

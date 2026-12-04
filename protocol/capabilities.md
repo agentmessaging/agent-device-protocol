@@ -27,6 +27,8 @@ Text is literal text, never HTML or markup. Images must have the declared PNG/JP
 
 While a person is talking at the device, `speaker.play` and `speaker.say` succeed with `{played:false}` and play nothing, and audio already playing stops with the same result. The microphone must not pick up the agent.
 
+Animation ([S009](../docs/wiki/specs/S009-face-animation.md)): `display.expression` and `display.text` take an optional `animation`, one of `none` (still), `pulse`, `bounce`, `fade`, `shake`, `float` and `rise`, for everything the call shows. A device lists the values it draws as the enum of `animation`; a controller sends only those, and never sends the argument to a device without the list. Without it the device chooses.
+
 `display.text` styles ([S008](../docs/wiki/specs/S008-display-text-styles.md)): a device with a face lists `style` (`fit`, `ticker`, `number`) and `durationMs` in its definition, and may set a smaller `maxLength` for `text`. `fit` shows short text as large as it fits, `ticker` runs it across the face, `number` shows 1–12 characters of digits, `-`, `.`, `,`, `:`, `%` and spaces in the device's number style. After `durationMs` (default 4000; 0 keeps it) the face comes back. A controller sends neither argument to a device that does not list it, and refuses a style or a length the device does not offer. A screen without styles advertises text only.
 
 The reference screen shows `display.text` that starts with exactly `You said: ` as what the person said, without the prefix, and all other text as the agent's words. This is a convention of that screen, not a typed field.
