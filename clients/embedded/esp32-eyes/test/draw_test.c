@@ -25,9 +25,20 @@ int main(void) {
   eye_draw_rows(&s, EYE_HEADER_RIGHT, 0, EYE_H, band);
   assert(band[59 * EYE_W + 120] == s.color);
   assert(band[(EYE_W - 1 - 120) * EYE_W + 10] == 0);
-  // S007: a heart is filled in its middle and empty at its bottom corners; an arc is open in the middle
-  eye_look_t h = {.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(255, 50, 120), .shape = EYE_HEART};
-  assert(px(&h, 120, 120) == h.color && px(&h, 40, 200) == 0 && px(&h, 10, 60) == 0 && px(&h, 120, 40) == 0);
+  // A band of upright rows lands where the whole picture has it, for every mount: both eyes change the same rows
+  static uint16_t whole[EYE_W * EYE_H], part[EYE_W * 24];
+  eye_look_t b = {.open = 0.7f, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .tilt = 0.5f, .inner = 1};
+  for (eye_mount_t m = EYE_HEADER_UP; m <= EYE_HEADER_LEFT; m++) {
+    eye_draw_rows(&b, m, 0, EYE_H, whole);
+    for (int y0 = 0; y0 < EYE_H; y0 += 24) {
+      int r[4];
+      eye_draw_band(&b, m, y0, 24, part, r);
+      assert((r[2] - r[0]) * (r[3] - r[1]) == EYE_W * 24);
+      for (int yp = r[1]; yp < r[3]; yp++)
+        for (int xp = r[0]; xp < r[2]; xp++) assert(part[(yp - r[1]) * (r[2] - r[0]) + xp - r[0]] == whole[yp * EYE_W + xp]);
+    }
+  }
+  // S007: an arc is open in the middle
   eye_look_t a = {.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .shape = EYE_ARC};
   assert(px(&a, 120, 120) == 0 && px(&a, 120, 160 - 80 + 8) == a.color);
   // Angry: the inner corner of the upper lid is lower than the outer one

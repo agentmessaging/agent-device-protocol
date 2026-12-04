@@ -14,14 +14,14 @@ typedef struct {
   // S007 expressions
   float tilt;            // -1..1 slant of the upper lid: + lowers the inner corner (angry), - the outer one (sad)
   float lower;           // 0..1 the lower lid raised in a curve (smiling eyes)
-  int shape;             // EYE_ROUND, EYE_HEART or EYE_ARC (closed and smiling, like ^)
+  int shape;             // EYE_ROUND or EYE_ARC (closed and smiling, like ^)
   int inner;             // +1 when the side towards the other eye is +x in the upright picture, -1 when it is -x
   // S007 icon: when set, the eye is this 120 x 120 picture drawn twice as big (see icons.h)
   const uint8_t *icon;
   const uint16_t *icon_palette;
 } eye_look_t;
 
-enum { EYE_ROUND, EYE_HEART, EYE_ARC };
+enum { EYE_ROUND, EYE_ARC };
 
 // How a display is mounted: its pin header up, or turned so the header points right or left
 typedef enum { EYE_HEADER_UP, EYE_HEADER_RIGHT, EYE_HEADER_LEFT } eye_mount_t;
@@ -29,4 +29,6 @@ typedef enum { EYE_HEADER_UP, EYE_HEADER_RIGHT, EYE_HEADER_LEFT } eye_mount_t;
 // Fills panel rows [y0, y0 + rows) of one eye, RGB565 in the panel's byte order (high byte first),
 // turned so the picture is upright for the way the display is mounted
 void eye_draw_rows(const eye_look_t *e, eye_mount_t mount, int y0, int rows, uint16_t *out);
+// The upright rows [y0, y0 + rows) into the panel rectangle rect = {x0, y0, x1, y1} that holds them
+void eye_draw_band(const eye_look_t *e, eye_mount_t mount, int y0, int rows, uint16_t *out, int rect[4]);
 uint16_t eye_rgb(int r, int g, int b);

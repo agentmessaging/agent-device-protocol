@@ -10,7 +10,6 @@ typedef struct {
   int cx, cy, ir, pr, hl, lid, closed, shape;
   int slant, side;  // upper lid: rows per 1024 of (ir + side * dx); side is +1 or -1
   int lower;        // rows the lower lid rises in the middle
-  int64_t k;        // heart size
   uint16_t color, white, rim;
   const uint8_t *icon;
   const uint16_t *icon_palette;
@@ -24,7 +23,6 @@ static void prepare(const eye_look_t *e, prep_t *p) {
   float slant = e->tilt < 0 ? -e->tilt : e->tilt;  // + lowers the inner corner, - the outer one
   p->slant = (int)(slant * 0.8f * 1024), p->side = (e->tilt < 0 ? -1 : 1) * (e->inner < 0 ? -1 : 1);
   p->lower = (int)(e->lower * e->iris * 1.4f);
-  p->k = (int64_t)(e->iris / 1.15f);
   p->color = e->color, p->white = eye_rgb(255, 255, 255), p->rim = eye_rgb(20, 20, 30);
   p->icon = e->icon, p->icon_palette = e->icon_palette;
 }
@@ -41,10 +39,6 @@ static uint16_t pixel(const prep_t *p, int x, int y) {
     return (y >= EYE_H / 2 - 4 && y < EYE_H / 2 + 4 && ex * ex < 110 * 110) ? p->color : 0;
   }
   int dx = x - p->cx, dy = y - p->cy, d2 = dx * dx + dy * dy;
-  if (p->shape == EYE_HEART) {  // (u² + v² - 1)³ - u²v³ <= 0 with u = dx/k, v = 1/4 - dy/k, both sides times k⁶
-    int64_t k = p->k, u = dx, v = k / 4 - dy, a = u * u + v * v - k * k;
-    return a * a * a - u * u * v * v * v * k <= 0 ? p->color : 0;
-  }
   if (p->shape == EYE_ARC) {  // the top of a ring, 16 px thick: a closed, smiling eye
     int ay = y - (p->cy + ir / 2), r2 = dx * dx + ay * ay, ro = ir, ri = ir - 16;
     return ay < -ir / 3 && r2 <= ro * ro && r2 >= ri * ri ? p->color : 0;
@@ -72,4 +66,23 @@ void eye_draw_rows(const eye_look_t *e, eye_mount_t mount, int y0, int rows, uin
       p[xp] = pixel(&pr, x, y);
     }
   }
+}
+
+// Upright rows [y0, y0 + rows) of the picture, as the panel rectangle that holds them: a band across the panel when
+// the header is up, a band down it when the display is turned. Both eyes then change the same part of the picture
+// at the same moment, whichever way each display is mounted.
+void eye_draw_band(const eye_look_t *e, eye_mount_t mount, int y0, int rows, uint16_t *out, int rect[4]) {
+  prep_t pr;
+  prepare(e, &pr);
+  int x0 = 0, w = EYE_W, ty = y0, h = rows;  // the panel rectangle
+  if (mount == EYE_HEADER_RIGHT) x0 = y0, w = rows, ty = 0, h = EYE_H;  // upright y = xp
+  else if (mount == EYE_HEADER_LEFT) x0 = EYE_H - y0 - rows, w = rows, ty = 0, h = EYE_H;  // upright y = H-1-xp
+  for (int yp = ty; yp < ty + h; yp++)
+    for (int xp = x0; xp < x0 + w; xp++) {
+      int x = xp, y = yp;  // panel (xp, yp) -> upright picture (x, y), as in eye_draw_rows
+      if (mount == EYE_HEADER_RIGHT) { x = EYE_W - 1 - yp; y = xp; }
+      else if (mount == EYE_HEADER_LEFT) { x = yp; y = EYE_H - 1 - xp; }
+      out[(yp - ty) * w + (xp - x0)] = pixel(&pr, x, y);
+    }
+  rect[0] = x0, rect[1] = ty, rect[2] = x0 + w, rect[3] = ty + h;
 }

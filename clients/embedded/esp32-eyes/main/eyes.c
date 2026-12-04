@@ -190,6 +190,10 @@ void app_main(void) {
   int64_t expr_until = 0;
   unsigned expr_seen = 0;
   enum { SHOWCASE_END = EXPRESSIONS + ICON_COUNT };
+  const int LOVE = expression_index("love");
+  int heart = -1;
+  for (int i = 0; i < ICON_COUNT; i++)
+    if (!strcmp(ICONS[i].name, "\xe2\x9d\xa4\xef\xb8\x8f")) heart = i;  // ❤️
   int showcase = 0;  // the next step of the power-on showcase: the expressions, then the icons
   int which = 0;
   // A restart that was not a power-on (a brownout, a crash): one magenta screen, so it shows without a computer
@@ -288,10 +292,11 @@ void app_main(void) {
       blink_frames = 2;
       next_blink = now + (int64_t)(rnd(2.5f, 6.0f) * 1e6f);
     }
-    bool icon = expr >= 0 && expr_icon >= 0 && s != HEAR;  // the listening sign comes first
+    int shown = expr_icon >= 0 ? expr_icon : expr == LOVE ? heart : -1;  // love is the ❤️ emoji
+    bool icon = expr >= 0 && shown >= 0 && s != HEAR;  // the listening sign comes first
     for (int i = 0; i < 2; i++) {
-      e[i].icon = icon ? ICONS[expr_icon].px : NULL;
-      e[i].icon_palette = icon ? ICONS[expr_icon].palette : NULL;
+      e[i].icon = icon ? ICONS[shown].px : NULL;
+      e[i].icon_palette = icon ? ICONS[shown].palette : NULL;
       bool blink = !icon && blink_frames > 0 && g[i].shape == EYE_ROUND && g[i].open > 0.2f;
       e[i].look_x = approach(e[i].look_x, tx, 0.35f);
       e[i].look_y = approach(e[i].look_y, ty, 0.35f);
@@ -304,11 +309,13 @@ void app_main(void) {
       e[i].color = eye_rgb(g[i].r, g[i].g, g[i].b);
     }
     if (blink_frames > 0) blink_frames--;
-    for (int y = 0; y < EYE_H; y += BAND)  // both eyes strip by strip, so they blink and change together
+    // Both eyes band by band of the upright picture, so they blink and change together
+    for (int y = 0; y < EYE_H; y += BAND)
       for (int i = 0; i < 2; i++) {
+        int r[4];
         wait_sent();  // this buffer's last transfer has finished
-        eye_draw_rows(&e[i], MOUNT[i], y, BAND, buf[which]);
-        esp_lcd_panel_draw_bitmap(panel[i], 0, y, EYE_W, y + BAND, buf[which]);
+        eye_draw_band(&e[i], MOUNT[i], y, BAND, buf[which], r);
+        esp_lcd_panel_draw_bitmap(panel[i], r[0], r[1], r[2], r[3], buf[which]);
         which ^= 1;
       }
     frames++;
