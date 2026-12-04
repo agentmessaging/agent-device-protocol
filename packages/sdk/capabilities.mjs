@@ -100,9 +100,6 @@ export function checkExpression(definition, args) {
   if (definition && !(Array.isArray(icons) && icons.length <= MAX_ICONS && icons.includes(args.icon)))
     throw new Error("Icon is not offered by the device");
 }
-/** S007: an icon is one Unicode emoji (an RGI emoji sequence, at most 32 UTF-8 bytes); a device lists at most 128 */
-export const MAX_ICONS = 128;
-export const isIcon = (v) => typeof v === "string" && Buffer.byteLength(v) <= 32 && /^\p{RGI_Emoji}$/v.test(v);
 /**
  * S008: style and durationMs go only to a device whose display.text definition lists them, a style only from its
  * enum, and text no longer than its own bound. A number is digits with - . , : % and spaces. No definition: the
@@ -120,6 +117,9 @@ export function checkText(definition, args) {
   if (Number.isInteger(p.text?.maxLength) && Buffer.byteLength(args.text) > p.text.maxLength)
     throw new Error("Text is longer than the device shows");
 }
+/** S007: an icon is one Unicode emoji (an RGI emoji sequence, at most 32 UTF-8 bytes); a device lists at most 128 */
+export const MAX_ICONS = 128;
+export const isIcon = (v) => typeof v === "string" && Buffer.byteLength(v) <= 32 && /^\p{RGI_Emoji}$/v.test(v);
 export function validateSchema(schema) {
   if (
     !schema ||
