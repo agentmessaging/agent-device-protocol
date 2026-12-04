@@ -270,6 +270,8 @@ void app_main(void) {
 #if CONFIG_ADP_EYES
   adp.express = adp_eyes_express;  // S007: the eyes board draws the expression
   adp.icons = adp_eyes_icons, adp.icon_count = adp_eyes_icon_count;
+  adp.show_styled = adp_eyes_text;  // S008: the eyes are a screen for a moment
+  adp.text_styles = adp_eyes_text_styles, adp.text_style_count = 3, adp.text_max = 200;
 #endif
 #if CONFIG_ADP_CAMERA
   if (!adp.secure)

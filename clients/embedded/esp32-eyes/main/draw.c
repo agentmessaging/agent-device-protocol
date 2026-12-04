@@ -13,6 +13,9 @@ typedef struct {
   uint16_t color, white, rim;
   const uint8_t *icon;
   const uint16_t *icon_palette;
+  uint16_t (*overlay)(const void *ctx, int eye, int x, int y);
+  const void *overlay_ctx;
+  int eye;
 } prep_t;
 
 static void prepare(const eye_look_t *e, prep_t *p) {
@@ -25,11 +28,13 @@ static void prepare(const eye_look_t *e, prep_t *p) {
   p->lower = (int)(e->lower * e->iris * 1.4f);
   p->color = e->color, p->white = eye_rgb(255, 255, 255), p->rim = eye_rgb(20, 20, 30);
   p->icon = e->icon, p->icon_palette = e->icon_palette;
+  p->overlay = e->overlay, p->overlay_ctx = e->overlay_ctx, p->eye = e->eye;
 }
 
 // One pixel of the upright picture
 static uint16_t pixel(const prep_t *p, int x, int y) {
   const int ir = p->ir;
+  if (p->overlay) return p->overlay(p->overlay_ctx, p->eye, x, y);
   if (p->icon) {  // 120 x 120, two pixels a byte (left in the high nibble), drawn twice as big
     int i = (y >> 1) * (EYE_W / 2) + (x >> 1);
     return p->icon_palette[i & 1 ? p->icon[i >> 1] & 15 : p->icon[i >> 1] >> 4];

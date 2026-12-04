@@ -85,3 +85,18 @@ void adp_eyes_hearing(bool on, bool spoke) {
   hearing = on;
   if (!on && spoke) think_until = esp_timer_get_time() + THINK_US;
 }
+
+const char *const adp_eyes_text_styles[3] = {"fit", "ticker", "number"};
+
+int adp_eyes_text(const char *text, const char *style, int duration_ms, void *user) {
+  if (!started) return -1;
+  char line[240];  // the eyes board reads lines of up to 231 bytes: the text is at most 200
+  int n = snprintf(line, sizeof line, "TEXT %s %d %s", style, duration_ms, text);
+  if (n < 0 || n >= (int)sizeof line - 1) return -1;
+  for (int i = 0; i < n; i++)
+    if (line[i] == '\n' || line[i] == '\r') line[i] = ' ';  // one line on the link
+  line[n++] = '\n';
+  uart_write_bytes(PORT, line, n);
+  ESP_LOGI(TAG, "text, %s", style);
+  return 0;
+}

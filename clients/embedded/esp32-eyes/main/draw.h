@@ -19,6 +19,10 @@ typedef struct {
   // S007 icon: when set, the eye is this 120 x 120 picture drawn twice as big (see icons.h)
   const uint8_t *icon;
   const uint16_t *icon_palette;
+  // S008 text: when set, every pixel comes from overlay (eye 0 is the person's left)
+  uint16_t (*overlay)(const void *ctx, int eye, int x, int y);
+  const void *overlay_ctx;
+  int eye;
 } eye_look_t;
 
 enum { EYE_ROUND, EYE_ARC };

@@ -3,7 +3,8 @@
 // SCL D8 (GPIO8), SDA D10 (GPIO10), DC D2 (GPIO25), RST D3 (GPIO7), CS D0 (GPIO1) left and D1 (GPIO0) right,
 // link RX D7 (GPIO12). States: idle, hear, think, talk, sleep, setup. No line for 6 s: sleep.
 // S007 expressions: "EXPR <name> <intensity 0-100> <durationMs, 0 holds it> <look or -> [<emoji or ->]". With an
-// emoji the eyes become that icon. At power-on the eyes show every expression and every icon once.
+// emoji the eyes become that icon. S008 text: "TEXT <fit|ticker|number> <durationMs> <text to the end of the line>".
+// At power-on the eyes show every expression, every icon and each text style once.
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +12,7 @@
 #include "draw.h"
 #include "expressions.h"
 #include "icons.h"
+#include "text.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "driver/uart.h"
@@ -49,6 +51,11 @@ static struct {
   int icon;                        // -1 none, else index into ICONS
   unsigned seq;                    // changes with each new request
 } expr_req;
+static struct {
+  int style, ms;
+  char text[TEXT_MAX + 1];
+  unsigned seq;
+} text_req;
 static const char *LOOKS[] = {"center", "left", "right", "up", "down"};
 static const float LOOK_XY[5][2] = {{0, 0}, {-0.8f, 0}, {0.8f, 0}, {0, -0.6f}, {0, 0.6f}};
 enum { IDLE, HEAR, THINK, TALK, SLEEP, SETUP };
@@ -122,7 +129,7 @@ static void link_task(void *arg) {
   if (!err) err = uart_param_config(UART_NUM_1, &c);
   if (!err) err = uart_set_pin(UART_NUM_1, UART_PIN_NO_CHANGE, PIN_LINK_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
   if (err) ESP_LOGE(TAG, "link on GPIO%d did not start: %s", PIN_LINK_RX, esp_err_to_name(err));
-  char line[96];
+  char line[TEXT_MAX + 32];
   int n = 0, bytes = 0, lines = 0, other = 0;
   int64_t told = esp_timer_get_time();
   for (;;) {
@@ -158,6 +165,19 @@ static void link_task(void *arg) {
       heard_at = esp_timer_get_time();
       continue;
     }
+    char style[8];
+    int at = 0;
+    if (!strncmp(line, "TEXT ", 5) && sscanf(line + 5, "%7s %d %n", style, &ms, &at) == 2 && at && text_style(style) >= 0) {
+      portENTER_CRITICAL(&expr_lock);
+      text_req.style = text_style(style), text_req.ms = ms;
+      strncpy(text_req.text, line + 5 + at, TEXT_MAX);
+      text_req.text[TEXT_MAX] = 0;
+      text_req.seq++;
+      portEXIT_CRITICAL(&expr_lock);
+      ESP_LOGI(TAG, "text, %s", style);
+      heard_at = esp_timer_get_time();
+      continue;
+    }
     if (strncmp(line, "EYES ", 5)) {
       if (other++ < 2) ESP_LOGI(TAG, "link: not an EYES line: %.24s", line);
       continue;
@@ -189,7 +209,13 @@ void app_main(void) {
   int expr = -1, expr_k = 100, expr_look = -1, expr_icon = -1;
   int64_t expr_until = 0;
   unsigned expr_seen = 0;
-  enum { SHOWCASE_END = EXPRESSIONS + ICON_COUNT };
+  static const struct { int style; const char *text; int ms; } SHOW_TEXT[] = {
+      {TEXT_NUMBER, "33%", 2000}, {TEXT_FIT, "WHAT!!", 2000}, {TEXT_TICKER, "BREAKING NEWS", 7000}};
+  enum { SHOWCASE_END = EXPRESSIONS + ICON_COUNT + 3 };
+  static text_t text;  // the text shown when text_on
+  bool text_on = false;
+  int64_t text_until = 0;
+  unsigned text_seen = 0;
   const int LOVE = expression_index("love");
   int heart = -1;
   for (int i = 0; i < ICON_COUNT; i++)
@@ -240,14 +266,32 @@ void app_main(void) {
     bool fresh = expr_req.seq != expr_seen;
     int ri = expr_req.index, rk = expr_req.intensity, rms = expr_req.ms, rl = expr_req.look, ric = expr_req.icon;
     expr_seen = expr_req.seq;
+    bool fresh_text = text_req.seq != text_seen;
+    static char req_text[TEXT_MAX + 1];
+    int text_style_req = text_req.style, text_ms = text_req.ms;
+    if (fresh_text) memcpy(req_text, text_req.text, sizeof req_text);
+    text_seen = text_req.seq;
     portEXIT_CRITICAL(&expr_lock);
+    // A new text replaces the expression; a new expression replaces the text. Both end the showcase.
+    if (fresh_text) {
+      text_set(&text, text_style_req, req_text, now);
+      text_on = true, text_until = text_ms ? now + text_ms * 1000LL : 0, expr = -1, showcase = SHOWCASE_END;
+    } else if (text_on && text_until && now > text_until) {
+      text_on = false;
+    }
+    if (fresh) text_on = false;
     if (fresh) {
       expr = ri, expr_k = rk, expr_look = rl, expr_icon = ric, expr_until = rms ? now + rms * 1000LL : 0;
       showcase = SHOWCASE_END;
     } else if (expr >= 0 && expr_until && now > expr_until) {
       expr = -1;
     }
-    if (expr < 0 && showcase < SHOWCASE_END) {  // power-on: every expression for 1.2 s, every icon for 0.4 s
+    if (!text_on && expr < 0 && showcase >= EXPRESSIONS + ICON_COUNT && showcase < SHOWCASE_END) {  // then the text
+      int k = showcase++ - EXPRESSIONS - ICON_COUNT;
+      text_set(&text, SHOW_TEXT[k].style, SHOW_TEXT[k].text, now);
+      text_on = true, text_until = now + SHOW_TEXT[k].ms * 1000LL;
+    }
+    if (!text_on && expr < 0 && showcase < EXPRESSIONS + ICON_COUNT) {  // power-on: every expression 1.2 s, icon 0.4 s
       bool face = showcase < EXPRESSIONS;
       expr = face ? showcase : 0, expr_icon = face ? -1 : showcase - EXPRESSIONS, expr_k = 100, expr_look = -1;
       expr_until = now + (face ? 1200000 : 400000);
@@ -255,7 +299,9 @@ void app_main(void) {
     }
     if (expr < 0) expr_icon = -1;
     // The board's own states clear an expression from the link; the power-on showcase plays even without the link
-    if ((s == SLEEP || s == SETUP) && showcase >= SHOWCASE_END) expr = -1, expr_icon = -1;
+    if ((s == SLEEP || s == SETUP) && showcase >= SHOWCASE_END) expr = -1, expr_icon = -1, text_on = false;
+    bool texting = text_on && s != HEAR;  // the listening sign comes first
+    if (texting) text_frame(&text, now);
     float t = now / 1e6f;
     eye_target_t g[2];
     bool wander = false;
@@ -295,6 +341,7 @@ void app_main(void) {
     int shown = expr_icon >= 0 ? expr_icon : expr == LOVE ? heart : -1;  // love is the ❤️ emoji
     bool icon = expr >= 0 && shown >= 0 && s != HEAR;  // the listening sign comes first
     for (int i = 0; i < 2; i++) {
+      e[i].overlay = texting ? text_pixel : NULL, e[i].overlay_ctx = &text, e[i].eye = i;
       e[i].icon = icon ? ICONS[shown].px : NULL;
       e[i].icon_palette = icon ? ICONS[shown].palette : NULL;
       bool blink = !icon && blink_frames > 0 && g[i].shape == EYE_ROUND && g[i].open > 0.2f;

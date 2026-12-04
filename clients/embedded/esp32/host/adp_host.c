@@ -81,6 +81,13 @@ static int express(const char *name, float intensity, int duration_ms, const cha
   return 0;
 }
 
+static const char *const host_styles[] = {"fit", "ticker", "number"};
+
+static int styled(const char *text, const char *style, int duration_ms, void *user) {
+  fprintf(stderr, "TEXT %s %d %s\n", style, duration_ms, text);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   unsigned char seed[32], pk[32], sk[64];
   size_t n = 0;
@@ -140,6 +147,7 @@ int main(int argc, char **argv) {
   for (int i = 5; i < argc; i++) {
     if (!strcmp(argv[i], "display")) adp.show_text = show;
     if (!strcmp(argv[i], "camera")) adp.snapshot = snapshot;
+    if (!strcmp(argv[i], "styled")) adp.show_styled = styled, adp.text_styles = host_styles, adp.text_style_count = 3, adp.text_max = 200;
     if (!strcmp(argv[i], "expression")) adp.express = express, adp.icons = host_icons, adp.icon_count = 2;
     if (!strcmp(argv[i], "secure")) adp.secure = true;
     if (!strcmp(argv[i], "speaker")) adp.play = play;

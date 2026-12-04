@@ -30,6 +30,11 @@ typedef struct {
   const char *platform;
   // display.text, advertised only when set. Returns 0 when shown.
   int (*show_text)(const char *text, void *user);
+  // S008 display.text with styles, in place of show_text when set: the styles it draws (text_styles), its own text
+  // bound in bytes (text_max, at most 4096) and durationMs. style is "fit" and duration_ms 4000 when not given.
+  int (*show_styled)(const char *text, const char *style, int duration_ms, void *user);
+  const char *const *text_styles;
+  int text_style_count, text_max;
   // S007 display.expression, advertised only when set, with every name in adp_expressions: the owner's grant.
   // intensity 0..1, duration_ms 0..600000 (0 holds it), look and icon "" when not given. Returns 0 when shown.
   int (*express)(const char *name, float intensity, int duration_ms, const char *look, const char *icon, void *user);

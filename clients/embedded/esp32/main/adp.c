@@ -251,6 +251,38 @@ static bool valid_expression(const adp_t *adp, const cJSON *args) {
   return cJSON_IsString(cJSON_GetObjectItemCaseSensitive(args, "expression"));
 }
 
+// S008: builtinCapabilities["display.text"] in packages/sdk/capabilities.mjs, with this device's styles and bound
+static cJSON *styled_definition(const adp_t *adp) {
+  cJSON *d = cJSON_Parse("{\"activation\":\"active\",\"args\":{\"type\":\"object\",\"properties\":{"
+                         "\"text\":{\"type\":\"string\"},"
+                         "\"style\":{\"type\":\"string\",\"maxLength\":8},"
+                         "\"durationMs\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":600000}},"
+                         "\"required\":[\"text\"],\"additionalProperties\":false}}");
+  cJSON *props = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(d, "args"), "properties");
+  cJSON_AddNumberToObject(cJSON_GetObjectItemCaseSensitive(props, "text"), "maxLength", adp->text_max);
+  cJSON_AddItemToObject(cJSON_GetObjectItemCaseSensitive(props, "style"), "enum",
+                        cJSON_CreateStringArray(adp->text_styles, adp->text_style_count));
+  return d;
+}
+
+static bool valid_styled(const adp_t *adp, const cJSON *args) {
+  if (!cJSON_IsObject(args)) return false;
+  const cJSON *k;
+  cJSON_ArrayForEach(k, args) {
+    if (!strcmp(k->string, "text")) {
+      if (!cJSON_IsString(k) || strlen(k->valuestring) > (size_t)adp->text_max) return false;
+    } else if (!strcmp(k->string, "style")) {
+      if (!cJSON_IsString(k) || index_of(adp->text_styles, adp->text_style_count, k->valuestring) < 0) return false;
+    } else if (!strcmp(k->string, "durationMs")) {
+      if (!cJSON_IsNumber(k) || k->valuedouble != (double)(int)k->valuedouble || k->valuedouble < 0 || k->valuedouble > 600000)
+        return false;
+    } else {
+      return false;
+    }
+  }
+  return cJSON_IsString(cJSON_GetObjectItemCaseSensitive(args, "text"));
+}
+
 // Wi-Fi passwords cross only an encrypted connection (S005)
 static bool has_networks(const adp_t *adp) { return adp->secure && adp->net_add && adp->net_remove && adp->net_list; }
 
@@ -263,9 +295,9 @@ static cJSON *registration(adp_t *adp, cJSON *r) {
   cJSON_AddStringToObject(r, "assignedAgent", adp->agent);
   cJSON_AddItemToArray(caps, cJSON_CreateString("device.health"));
   cJSON_AddItemToObject(defs, "device.health", definition("any", NULL));
-  if (adp->show_text) {
+  if (adp->show_text || adp->show_styled) {
     cJSON_AddItemToArray(caps, cJSON_CreateString("display.text"));
-    cJSON_AddItemToObject(defs, "display.text", definition("active", "text"));
+    cJSON_AddItemToObject(defs, "display.text", adp->show_styled ? styled_definition(adp) : definition("active", "text"));
     cJSON_AddTrueToObject(perm, "display.text");
   }
   if (adp->express) {
@@ -319,6 +351,7 @@ static cJSON *registration(adp_t *adp, cJSON *r) {
 static bool valid_args(const adp_t *adp, const char *capability, const cJSON *args) {
   bool text_cap = !strcmp(capability, "display.text");
   if (!strcmp(capability, "display.expression")) return valid_expression(adp, args);
+  if (text_cap && adp->show_styled) return valid_styled(adp, args);
   if (!strcmp(capability, "network.add") || !strcmp(capability, "network.remove")) {
     bool add = capability[8] == 'a';
     const cJSON *ssid = field(args, "ssid"), *pw = field(args, "password");
@@ -435,7 +468,7 @@ static cJSON *invoke(adp_t *adp, const cJSON *msg, cJSON *r) {
   static const char *allowed[] = {"to", "id", "challenge", "type", "capability", "args"};
   const cJSON *cap = field(msg, "capability"), *args = field(msg, "args"), *k;
   bool ok = cJSON_IsString(cap) &&
-            (!strcmp(cap->valuestring, "device.health") || (adp->show_text && !strcmp(cap->valuestring, "display.text")) ||
+            (!strcmp(cap->valuestring, "device.health") || ((adp->show_text || adp->show_styled) && !strcmp(cap->valuestring, "display.text")) ||
              (adp->snapshot && !strcmp(cap->valuestring, "camera.snapshot")) ||
              (adp->play && !strcmp(cap->valuestring, "speaker.play")) ||
              (adp->express && !strcmp(cap->valuestring, "display.expression")) ||
@@ -472,7 +505,11 @@ static cJSON *invoke(adp_t *adp, const cJSON *msg, cJSON *r) {
     cJSON_AddBoolToObject(cJSON_AddObjectToObject(r, "value"), "shown", rc == 0);
   } else if (!strncmp(cap->valuestring, "network.", 8)) {
     network_result(adp, cap->valuestring + 8, args, r);
-  } else if (adp->show_text(field(args, "text")->valuestring, adp->user)) {
+  } else if (adp->show_styled ? adp->show_styled(field(args, "text")->valuestring,
+                                                  field(args, "style") ? field(args, "style")->valuestring : "fit",
+                                                  field(args, "durationMs") ? (int)field(args, "durationMs")->valuedouble : 4000,
+                                                  adp->user)
+                              : adp->show_text(field(args, "text")->valuestring, adp->user)) {
     cJSON_AddFalseToObject(r, "ok");
     cJSON_AddStringToObject(r, "error", "hardware_unavailable");
   } else {
