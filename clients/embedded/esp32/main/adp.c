@@ -379,7 +379,44 @@ static bool valid_styled(const adp_t *adp, const cJSON *args) {
 // Wi-Fi passwords cross only an encrypted connection (S005)
 static bool has_networks(const adp_t *adp) { return adp->secure && adp->net_add && adp->net_remove && adp->net_list; }
 
+// S011: what the device is, the maker's proof that it is genuine (bound to this device, controller and challenge),
+// and the serial while the owner shares it. A missing part is left out, never an error.
+static void identity_fields(adp_t *adp, cJSON *r) {
+  if (adp->about_maker && adp->about_model) {
+    cJSON *a = cJSON_AddObjectToObject(r, "about");
+    cJSON_AddStringToObject(a, "maker", adp->about_maker);
+    cJSON_AddStringToObject(a, "model", adp->about_model);
+    if (adp->about_hardware) cJSON_AddStringToObject(a, "hardware", adp->about_hardware);
+    if (adp->about_firmware) cJSON_AddStringToObject(a, "firmware", adp->about_firmware);
+  }
+  const cJSON *ch = cJSON_GetObjectItemCaseSensitive(r, "challenge");
+  cJSON *statement = adp->batch_sk && adp->batch_statement && cJSON_IsString(ch) ? cJSON_Parse(adp->batch_statement) : NULL;
+  if (statement) {
+    cJSON *p = cJSON_CreateObject();
+    cJSON_AddStringToObject(p, "type", "genuine");
+    cJSON_AddNumberToObject(p, "version", 1);
+    cJSON_AddStringToObject(p, "deviceKey", adp->key);
+    cJSON_AddStringToObject(p, "controllerKey", adp->owner_key);
+    cJSON_AddStringToObject(p, "challenge", ch->valuestring);
+    char *body = cJSON_PrintUnformatted(p);
+    cJSON_Delete(p);
+    char *packet = body ? adp_seal(adp->batch_sk, body, strlen(body)) : NULL;
+    free(body);
+    cJSON *proof = packet ? cJSON_Parse(packet) : NULL;
+    free(packet);
+    if (proof) {
+      cJSON *g = cJSON_AddObjectToObject(r, "genuine");
+      cJSON_AddItemToObject(g, "statement", statement);
+      cJSON_AddItemToObject(g, "proof", proof);
+    } else {
+      cJSON_Delete(statement);
+    }
+  }
+  if (adp->serial && adp->share_serial) cJSON_AddStringToObject(r, "serial", adp->serial);
+}
+
 static cJSON *registration(adp_t *adp, cJSON *r) {
+  identity_fields(adp, r);
   cJSON *caps = cJSON_CreateArray(), *defs = cJSON_CreateObject(), *perm = cJSON_CreateObject();
   cJSON_AddStringToObject(r, "type", "register");
   cJSON_AddNumberToObject(r, "version", 1);
