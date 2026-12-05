@@ -22,7 +22,16 @@ int main(void) {
   text_set(&t, TEXT_FIT, "BREAKING NEWS", 0);
   assert(t.style == TEXT_TICKER && text_read_ms(&t, 4000) > 4000 && text_read_ms(&t, 60000) == 60000 && text_read_ms(&t, 0) == 0);
   text_set(&t, TEXT_FIT, "WHAT!!", 0);
-  assert(t.style == TEXT_FIT && t.scale >= 8 && text_read_ms(&t, 4000) == 4000);
+  assert(t.style == TEXT_FIT && t.scale >= 7 && text_read_ms(&t, 4000) == 4000);
+  // A still word stays inside the round eye, with a margin: no letter or "!" is cut by the edge
+  const char *words[] = {"WHAT!!", "OMG", "Hi", "Hello", "Yes!"};
+  for (unsigned w = 0; w < sizeof words / sizeof *words; w++) {
+    text_set(&t, TEXT_FIT, words[w], 0);
+    text_frame(&t, 0);
+    for (int y = 0; y < 240; y++)
+      for (int x = 0; x < 240; x++)
+        if (text_pixel(&t, 0, x, y)) assert((x - 120) * (x - 120) + (y - 120) * (y - 120) <= 100 * 100);  // the glass shows less than the 120 px circle
+  }
   // The board's own notice is drawn once: it never runs
   text_set(&t, TEXT_LABEL, "RESTART x3", 0);
   assert(t.style == TEXT_FIT && t.lines >= 1);
