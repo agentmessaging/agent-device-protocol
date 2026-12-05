@@ -6,7 +6,7 @@
 // emoji the eyes become that icon. S008 text: "TEXT <fit|ticker|number> <durationMs> <text to the end of the line>".
 // S009: EXPR takes the animation (or -) after the emoji; TEXT is "TEXT <style> <durationMs> <animation or -> <text>".
 // S010: "JPEG <durationMs> <animation or -> <length>", then that many bytes: a picture (a video is one per frame).
-// The link runs at 2 Mbit/s, for pictures. At power-on the eyes show every expression, icon and text style once,
+// The link runs at 1 Mbit/s, for pictures. At power-on the eyes show every expression, icon and text style once,
 // and a picture. 🔥 is a fire computed here, with smoke, in place of the emoji.
 #include <math.h>
 #include <stdlib.h>
@@ -54,7 +54,7 @@ static RTC_NOINIT_ATTR uint32_t restarts;  // since power-on: kept through a res
 static esp_lcd_panel_handle_t panel[2];
 static SemaphoreHandle_t done;
 static volatile int state;  // index into STATES
-static volatile int64_t heard_at;
+static volatile int64_t heard_at, junk_at;  // the last good line; the last bytes that were not one
 static const char *STATES[] = {"idle", "hear", "think", "talk", "sleep", "setup"};
 static portMUX_TYPE expr_lock = portMUX_INITIALIZER_UNLOCKED;
 static struct {
@@ -73,7 +73,7 @@ static struct {
 static uint8_t *jpeg;
 static volatile size_t jpeg_len;  // non-zero: waiting
 static int jpeg_ms, jpeg_anim;
-#define LINK_BAUD 2000000
+#define LINK_BAUD 1000000  // 2 Mbit/s lost whole minutes on breadboard wires between two supplies (2026-12-04)
 static const char *LOOKS[] = {"center", "left", "right", "up", "down"};
 static const float LOOK_XY[5][2] = {{0, 0}, {-0.8f, 0}, {0.8f, 0}, {0, -0.6f}, {0, 0.6f}};
 enum { IDLE, HEAR, THINK, TALK, SLEEP, SETUP };
@@ -219,6 +219,7 @@ static void link_task(void *arg) {
       continue;
     }
     if (strncmp(line, "EYES ", 5)) {
+      junk_at = esp_timer_get_time();
       if (other++ < 2) ESP_LOGI(TAG, "link: not an EYES line: %.24s", line);
       continue;
     }
@@ -340,6 +341,13 @@ void app_main(void) {
     int64_t now = esp_timer_get_time();
     int s = state;
     if (s != SLEEP && now - heard_at > 6000000) s = SLEEP;  // the main board is off or the link is down
+    // Asleep while bytes still arrive that are not lines: the link is noisy, not off. Say so now and then
+    static int64_t noise_told;
+    if (s == SLEEP && !text_on && now - junk_at < 2000000 && now - noise_told > 10000000) {
+      text_set(&text, TEXT_LABEL, "LINK NOISE", now);
+      text_on = true, text_until = now + 3000000, text_anim = ANIM_NONE, noise_told = now, demo = true;  // shown while asleep
+      ESP_LOGW(TAG, "asleep with a noisy link");
+    }
     // A new expression from the link replaces the current one, and ends the showcase
     portENTER_CRITICAL(&expr_lock);
     bool fresh = expr_req.seq != expr_seen;

@@ -1,5 +1,5 @@
 // Eyes link (board_eyes.h). The state is sent when it changes and again every 2 s, so an eyes board that
-// starts later, or misses a line, catches up. Lines are plain text at 2 Mbit/s on ADP_EYES_TX only; a JPEG line is
+// starts later, or misses a line, catches up. Lines are plain text at 1 Mbit/s on ADP_EYES_TX only; a JPEG line is
 // followed by the picture's bytes (S010), and one lock keeps every line and picture whole.
 #include "board_eyes.h"
 
@@ -21,7 +21,7 @@
 #endif
 
 #define PORT UART_NUM_1
-#define BAUD 2000000  // the eyes board's LINK_BAUD
+#define BAUD 1000000  // the eyes board's LINK_BAUD
 #define THINK_US (20 * 1000000LL)  // longest wait for an answer before the eyes go back to idle
 
 static const char *TAG = "eyes";
