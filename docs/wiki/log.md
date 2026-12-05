@@ -83,3 +83,7 @@ The owner asked for an optional animation on anything the face shows, or none to
 ## 2026-12-04 — S010 pictures and video
 
 The owner asked for pictures and video on the toy's eyes and approved the work the same day. [S010](specs/S010-pictures-and-video-on-a-face.md) gives `display.image` an optional `durationMs` and `animation` on a face, and adds `display.video`, a short MJPEG clip of at most 1 MiB. The reference controller has `device_play_video`; `adp-device.sh play-video` makes a clip from any video with ffmpeg. Tests on a computer.
+
+## 2026-12-04 — S011 device identity
+
+The owner asked for a unique identity per device as part of its signature. The device key already is that identity and signs every answer. [S011](specs/S011-device-identity-and-genuine-proof.md) proposes what is missing: `about` (maker, model, hardware, firmware), `genuine` (a maker-signed batch key, shared by at least 10,000 devices, so the proof does not identify one device) and `serial` (only with the owner's local grant). [F014](backlog/F014-device-identity.md) holds the work. Documentation only.
