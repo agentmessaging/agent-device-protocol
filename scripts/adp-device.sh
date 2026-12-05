@@ -27,14 +27,20 @@ Commands:
   snapshot <device>                  Take a picture; prints the file path
   watch <device> [seconds]           Live camera, 1 to 30 s (default 5); prints the last frame's path
   listen <device> [seconds]          Record the microphone, 1 to 10 s (default 5); prints the WAV path
-  show <device> "<text>"             Show text on the device's display
-  show-image <device> <file>         Show a PNG or JPEG, up to 256 KiB
+  show <device> "<text>" [--style fit|ticker|number] [--for <s>] [--animation <a>]
+                                     Show text on the device's display
+  show-image <device> <file> [--for <s>] [--animation <a>]
+                                     Show a PNG or JPEG, up to 256 KiB
+  express <device> <expression> [--for <s>] [--look <dir>] [--icon <emoji>] [--intensity 0-1] [--animation <a>]
+                                     Show an expression on the device's face (S007)
   play-video <device> <file> [fps] [--loop]
                                      Play the first 20 s of any video on the device's face (S010); needs ffmpeg
   say <device> "<text>"              Say up to 500 bytes of text
   run <device> <custom.owner.action> [--arg name=value]...   A capability the device's owner defined
                                      --arg makes true, false and numbers typed; --string keeps text as text
 
+--for is in seconds (0 keeps it until the next call). Animations: none, pulse, bounce, fade, shake, float, rise.
+Expressions and icons: the ones the device offers (see list). Looks: center, left, right, up, down.
 <device> is the name or the key. Sensors, output and custom capabilities need the active device: jump first.
 The device's own grants still apply: if one is refused, ask the person at the device.
 USAGE
@@ -85,6 +91,26 @@ invoke() {
   request POST "$BASE/$key/invoke" "$(jq -c --arg c "$capability" '{capability: $c, args: .}' <<<"$args")"
 }
 
+# Display options after the arguments: sets POS (the rest) and OPTS (a JSON object of the fields given)
+display_options() {
+  POS=(); OPTS='{}'
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --style|--animation|--look|--icon)
+        [ $# -ge 2 ] || die "$1 needs a value"
+        OPTS=$(jq -c --arg k "${1#--}" --arg v "$2" '.[$k] = $v' <<<"$OPTS"); shift 2 ;;
+      --for)
+        [[ "${2:-}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "--for needs seconds"
+        OPTS=$(jq -c --argjson v "$2" '.durationMs = ($v * 1000 | floor)' <<<"$OPTS"); shift 2 ;;
+      --intensity)
+        [[ "${2:-}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "--intensity needs a number from 0 to 1"
+        OPTS=$(jq -c --argjson v "$2" '.intensity = $v' <<<"$OPTS"); shift 2 ;;
+      --*) die "Unknown option: $1" ;;
+      *) POS+=("$1"); shift ;;
+    esac
+  done
+}
+
 cmd="$1"; shift
 case "$cmd" in
   list)
@@ -128,11 +154,18 @@ case "$cmd" in
     resolve "$1"; request POST "$BASE/$KEY/media" "$(jq -cn --arg k "$kind" --argjson s "$seconds" '{kind: $k, seconds: $s}')" | jq -r '.value.path'
     ;;
   show)
-    [ $# -eq 2 ] || die "Usage: show <device> \"<text>\""
-    resolve "$1"; invoke "$KEY" display.text "$(jq -cn --arg t "$2" '{text: $t}')" >/dev/null; echo "Shown."
+    display_options "$@"; set -- ${POS[@]+"${POS[@]}"}
+    [ $# -eq 2 ] || die "Usage: show <device> \"<text>\" [--style fit|ticker|number] [--for <s>] [--animation <a>]"
+    resolve "$1"; invoke "$KEY" display.text "$(jq -c --arg t "$2" '{text: $t} + .' <<<"$OPTS")" >/dev/null; echo "Shown."
+    ;;
+  express)
+    display_options "$@"; set -- ${POS[@]+"${POS[@]}"}
+    [ $# -eq 2 ] || die "Usage: express <device> <expression> [--for <s>] [--look <dir>] [--icon <emoji>] [--intensity 0-1] [--animation <a>]"
+    resolve "$1"; invoke "$KEY" display.expression "$(jq -c --arg e "$2" '{expression: $e} + .' <<<"$OPTS")" >/dev/null; echo "Shown."
     ;;
   show-image)
-    [ $# -eq 2 ] || die "Usage: show-image <device> <file>"
+    display_options "$@"; set -- ${POS[@]+"${POS[@]}"}
+    [ $# -eq 2 ] || die "Usage: show-image <device> <file> [--for <s>] [--animation <a>]"
     [ -f "$2" ] || die "No such file: $2"
     case "$2" in
       *.png|*.PNG) mime=image/png ;;
@@ -140,7 +173,7 @@ case "$cmd" in
       *) die "Only PNG and JPEG" ;;
     esac
     [ "$(wc -c < "$2")" -le 262144 ] || die "The image is over 256 KiB"
-    resolve "$1"; invoke "$KEY" display.image "$(base64 < "$2" | tr -d '\n' | jq -Rsc --arg m "$mime" '{mime: $m, data: .}')" >/dev/null; echo "Shown."
+    resolve "$1"; invoke "$KEY" display.image "$(base64 < "$2" | tr -d '\n' | jq -Rsc --arg m "$mime" --argjson o "$OPTS" '{mime: $m, data: .} + $o')" >/dev/null; echo "Shown."
     ;;
   play-video)
     loop=false
