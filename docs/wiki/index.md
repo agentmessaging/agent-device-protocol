@@ -21,6 +21,7 @@ Updated: 2026-12-04. Proposed work below is **not implemented** by these documen
 - [S008 — Text styles on a device's face](specs/S008-display-text-styles.md): `display.text` with optional `style` (fit, ticker, number) and `durationMs` for a device that lists them; accepted, SDK implemented.
 - [S009 — Animation of what a face shows](specs/S009-face-animation.md): optional `animation` (none, pulse, bounce, fade, shake, float, rise) on `display.expression` and `display.text`, from the device's list; accepted, SDK implemented.
 - [S010 — Pictures and video on a device's face](specs/S010-pictures-and-video-on-a-face.md): `display.image` for a while on a face, and `display.video`, a short MJPEG clip; accepted, SDK implemented.
+- [S011 — What a device is, and proof that it is genuine](specs/S011-device-identity-and-genuine-proof.md): optional `about`, a batch-key proof of genuine hardware that does not identify one device, and a serial number the owner can share; proposed.
 
 ## Work items
 
@@ -35,6 +36,7 @@ Updated: 2026-12-04. Proposed work below is **not implemented** by these documen
 - [F008 — ESP32-S3 eyes and ears](backlog/F008-esp32-eyes-and-ears.md): P2, proposed; camera, talk control and speaker on a XIAO ESP32-S3 Sense; depends on F007.
 - [F009 — Wake phrase listening](backlog/F009-wake-phrase-listening.md): P2, proposed; "Hey Bruce" and "Hey Lola" models, the board and the kiosk; depends on S004 and F008.
 - [F013 — Expressive eyes for the toy](backlog/F013-expressive-eyes.md): P2, in progress; the conversation's emotions on the toy's eyes, decided by the agent; depends on S007 and a faster eyes board.
+- [F014 — What a device is, and proof that it is genuine](backlog/F014-device-identity.md): P3, proposed; depends on S011.
 
 ## Sources
 
