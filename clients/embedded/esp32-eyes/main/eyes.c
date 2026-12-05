@@ -424,15 +424,17 @@ void app_main(void) {
         wander = true;
       if (s == TALK) g[0].pupil = g[1].pupil = g[0].pupil + 6 * sinf(t * 9);
     } else {
-      for (int i = 0; i < 2; i++) expression_target(0, i, 0, &g[i]);  // neutral, coloured by the state
+      // The state shows in how the eyes move, never in their colour: they stay blue (Juan, 2026-12-05)
+      for (int i = 0; i < 2; i++) expression_target(0, i, 0, &g[i]);
       for (int i = 0; i < 2; i++) {
         eye_target_t *n = &g[i];
         switch (s) {
-          case HEAR: n->iris = 92; n->pupil = 44; n->r = 40; n->g = 255; n->b = 140; tx = 0; ty = 0; break;  // wide, at you
-          case THINK: n->iris = 76; n->pupil = 26; n->r = 170; n->g = 90; n->b = 255; tx = 0.7f; ty = -0.7f; break;
-          case TALK: n->pupil = 32 + 8 * sinf(t * 9); n->r = 255; n->g = 190; n->b = 40; tx = 0; ty = 0.1f; break;
-          case SLEEP: n->open = 0.03f; n->r = 60; n->g = 120; n->b = 220; break;  // closed: a thin line
-          case SETUP: n->r = 255; n->g = 140; n->b = 0; n->open = fmodf(t, 1.4f) < 0.7f ? 1 : 0.15f; break;
+          case HEAR: n->iris = 92; n->pupil = 44; tx = 0; ty = 0; break;  // wide, at you
+          // Concentrated: narrowed, looking up and away while it works
+          case THINK: n->iris = 76; n->pupil = 26; n->open = 0.6f; n->tilt = 0.15f; tx = 0.7f; ty = -0.7f; break;
+          case TALK: n->pupil = 32 + 8 * sinf(t * 9); tx = 0; ty = 0.1f; break;
+          case SLEEP: n->open = 0.03f; break;  // closed: a thin line
+          case SETUP: n->open = fmodf(t, 1.4f) < 0.7f ? 1 : 0.15f; break;  // slow blinks: waiting to be set up
           default: wander = true;
         }
       }

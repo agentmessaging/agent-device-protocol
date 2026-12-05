@@ -54,7 +54,7 @@ void text_set(text_t *t, int style, const char *utf8, int64_t now) {
     t->glyph[t->n++] = style == TEXT_NUMBER ? (uint8_t)cp : (uint8_t)glyph_of(cp);
   }
   if (style == TEXT_NUMBER) {  // the largest digits that fit, at most 150 px tall
-    ramp(t, 40, 255, 170);
+    ramp(t, 0, 200, 255);  // the eyes' own blue: one colour for the toy
     t->dim = eye_rgb(0, 34, 26);  // the unlit segments, as on a real display
     for (t->cell = 150; t->cell > 30; t->cell -= 6) {
       t->thick = t->cell / 8;
@@ -94,7 +94,7 @@ void text_set(text_t *t, int style, const char *utf8, int64_t now) {
     }
     t->style = TEXT_TICKER;  // too long: it runs instead
   }
-  ramp(t, 255, 214, 0);
+  ramp(t, 0, 200, 255);
   t->scale = 9, t->lines = 1, t->count[0] = t->n, t->width[0] = run_w(t, 0, t->n), t->top[0] = cap_top(t, 120);
 }
 
