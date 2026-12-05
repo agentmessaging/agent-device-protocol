@@ -7,7 +7,7 @@
 #include "font.h"
 
 static const char *const STYLES[] = {"fit", "ticker", "number"};
-enum { WIDE = 190, SPEED = 150, FIT_MIN_SCALE = 8 };  // usable width across a round eye; ticker pixels a second
+enum { WIDE = 190, SPEED = 150, FIT_MIN_SCALE = 7, FIT_ROOM = 40 };  // usable width across a round eye; ticker pixels a second
 
 int text_style(const char *name) {
   for (int i = 0; i < 3; i++)
@@ -70,8 +70,10 @@ void text_set(text_t *t, int style, const char *utf8, int64_t now) {
     t->style = TEXT_FIT;
     ramp(t, 255, 255, 255);
     int caps = FONT_CAP_BOTTOM - FONT_CAP_TOP;
-    for (t->scale = 14; t->scale >= (label ? 4 : FIT_MIN_SCALE); t->scale--)
-      if (run_w(t, 0, t->n) <= chord(caps * t->scale / 4)) {
+    // Up to 3x; the height checked against the circle is the capitals plus room above and below, so tall marks
+    // such as "!" at either end are not cut by the round edge (seen 2026-12-04 on "WHAT!!")
+    for (t->scale = 12; t->scale >= (label ? 4 : FIT_MIN_SCALE); t->scale--)
+      if (run_w(t, 0, t->n) <= chord(caps * t->scale / 4 + FIT_ROOM)) {
         t->lines = 1, t->count[0] = t->n, t->width[0] = run_w(t, 0, t->n), t->top[0] = cap_top(t, 120);
         return;
       }
