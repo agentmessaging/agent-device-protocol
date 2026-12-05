@@ -6,7 +6,7 @@
 // emoji the eyes become that icon. S008 text: "TEXT <fit|ticker|number> <durationMs> <text to the end of the line>".
 // S009: EXPR takes the animation (or -) after the emoji; TEXT is "TEXT <style> <durationMs> <animation or -> <text>".
 // S010: "JPEG <durationMs> <animation or -> <length>", then that many bytes: a picture (a video is one per frame).
-// The link runs at 2 Mbit/s, for pictures. At power-on the eyes show every expression, icon and text style once,
+// The link runs at 1 Mbit/s, for pictures. At power-on the eyes show every expression, icon and text style once,
 // and a picture. 🔥 is a fire computed here, with smoke, in place of the emoji.
 #include <math.h>
 #include <stdlib.h>
@@ -54,7 +54,7 @@ static RTC_NOINIT_ATTR uint32_t restarts;  // since power-on: kept through a res
 static esp_lcd_panel_handle_t panel[2];
 static SemaphoreHandle_t done;
 static volatile int state;  // index into STATES
-static volatile int64_t heard_at;
+static volatile int64_t heard_at, junk_at;  // the last good line; the last bytes that were not one
 static const char *STATES[] = {"idle", "hear", "think", "talk", "sleep", "setup"};
 static portMUX_TYPE expr_lock = portMUX_INITIALIZER_UNLOCKED;
 static struct {
@@ -73,7 +73,7 @@ static struct {
 static uint8_t *jpeg;
 static volatile size_t jpeg_len;  // non-zero: waiting
 static int jpeg_ms, jpeg_anim;
-#define LINK_BAUD 2000000
+#define LINK_BAUD 1000000  // 2 Mbit/s lost whole minutes on breadboard wires between two supplies (2026-12-04)
 static const char *LOOKS[] = {"center", "left", "right", "up", "down"};
 static const float LOOK_XY[5][2] = {{0, 0}, {-0.8f, 0}, {0.8f, 0}, {0, -0.6f}, {0, 0.6f}};
 enum { IDLE, HEAR, THINK, TALK, SLEEP, SETUP };
@@ -219,6 +219,7 @@ static void link_task(void *arg) {
       continue;
     }
     if (strncmp(line, "EYES ", 5)) {
+      junk_at = esp_timer_get_time();
       if (other++ < 2) ESP_LOGI(TAG, "link: not an EYES line: %.24s", line);
       continue;
     }
@@ -260,10 +261,9 @@ void app_main(void) {
   int expr = -1, expr_k = 100, expr_look = -1, expr_icon = -1;
   int64_t expr_until = 0;
   unsigned expr_seen = 0;
-  static const struct { int style; const char *text; int ms, anim; } SHOW_TEXT[] = {
-      {TEXT_NUMBER, "33%", 2500, ANIM_PULSE}, {TEXT_FIT, "WHAT!!", 2500, ANIM_SHAKE}, {TEXT_FIT, "OMG", 2500, ANIM_BOUNCE},
-      {TEXT_TICKER, "BREAKING NEWS", 12000, ANIM_NONE}};
-  enum { SHOWCASE_TEXT = EXPRESSIONS + ICON_COUNT + 4, SHOWCASE_END = SHOWCASE_TEXT + 1 };  // then one picture
+  // Power-on: three faces, about 4 s, so a restart is quick (owner, 2026-12-04: the full set took 2 minutes)
+  static const char *const QUICK[] = {"happy", "love", "wink"};
+  enum { QUICK_N = 3, SHOWCASE_TEXT = -1, SHOWCASE_END = QUICK_N };
   extern const uint8_t showcase_jpg[] asm("_binary_showcase_jpg_start"), showcase_end[] asm("_binary_showcase_jpg_end");
   bool pic_on = false;
   int64_t pic_until = 0;
@@ -325,7 +325,7 @@ void app_main(void) {
         which ^= 1;
       }
     ESP_LOGI(TAG, "test colour %d drawn", t);
-    vTaskDelay(pdMS_TO_TICKS(700));
+    vTaskDelay(pdMS_TO_TICKS(200));
   }
   heard_at = esp_timer_get_time();  // awake for a few seconds before the link decides
   int64_t setup_at = esp_timer_get_time();
@@ -340,6 +340,13 @@ void app_main(void) {
     int64_t now = esp_timer_get_time();
     int s = state;
     if (s != SLEEP && now - heard_at > 6000000) s = SLEEP;  // the main board is off or the link is down
+    // Asleep while bytes still arrive that are not lines: the link is noisy, not off. Say so now and then
+    static int64_t noise_told;
+    if (s == SLEEP && !text_on && now - junk_at < 2000000 && now - noise_told > 10000000) {
+      text_set(&text, TEXT_LABEL, "LINK NOISE", now);
+      text_on = true, text_until = now + 3000000, text_anim = ANIM_NONE, noise_told = now, demo = true;  // shown while asleep
+      ESP_LOGW(TAG, "asleep with a noisy link");
+    }
     // A new expression from the link replaces the current one, and ends the showcase
     portENTER_CRITICAL(&expr_lock);
     bool fresh = expr_req.seq != expr_seen;
@@ -391,16 +398,9 @@ void app_main(void) {
       pic_on = false;
     }
     if (fresh || fresh_text) pic_on = false;
-    if (!text_on && !pic_on && expr < 0 && showcase >= EXPRESSIONS + ICON_COUNT && showcase < SHOWCASE_TEXT) {  // then the text
-      int k = showcase++ - EXPRESSIONS - ICON_COUNT;
-      text_set(&text, SHOW_TEXT[k].style, SHOW_TEXT[k].text, now);
-      text_on = true, text_until = now + SHOW_TEXT[k].ms * 1000LL, demo = true;
-      text_anim = SHOW_TEXT[k].anim, item_since = now;
-    }
-    if (!text_on && !pic_on && expr < 0 && showcase < EXPRESSIONS + ICON_COUNT) {  // power-on: every expression 1.2 s, icon 1 s
-      bool face = showcase < EXPRESSIONS;
-      expr = face ? showcase : 0, expr_icon = face ? -1 : showcase - EXPRESSIONS, expr_k = 100, expr_look = -1;
-      expr_until = now + (face ? 1200000 : expr_icon == flames ? 4000000 : 1000000);  // an icon long enough to see it move
+    if (!text_on && !pic_on && expr < 0 && showcase < QUICK_N) {  // power-on: each face 1.3 s
+      expr = expression_index(QUICK[showcase]), expr_icon = -1, expr_k = 100, expr_look = -1;
+      expr_until = now + 1300000;
       showcase++, demo = true;
       expr_anim = -1, item_since = now;
     }
