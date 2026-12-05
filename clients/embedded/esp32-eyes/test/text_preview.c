@@ -18,6 +18,15 @@ int main(void) {
   assert(t.style == TEXT_FIT && t.lines == 1 && t.scale >= 10);
   text_set(&t, TEXT_FIT, "this sentence is far too long for two lines on a small round eye", 0);
   assert(t.style == TEXT_TICKER);
+  // Longer than a short word: it runs, and stays until it has crossed both eyes once
+  text_set(&t, TEXT_FIT, "BREAKING NEWS", 0);
+  assert(t.style == TEXT_TICKER && text_read_ms(&t, 4000) > 4000 && text_read_ms(&t, 60000) == 60000 && text_read_ms(&t, 0) == 0);
+  text_set(&t, TEXT_FIT, "WHAT!!", 0);
+  assert(t.style == TEXT_FIT && t.scale >= 8 && text_read_ms(&t, 4000) == 4000);
+  // The board's own notice is drawn once: it never runs
+  text_set(&t, TEXT_LABEL, "RESTART x3", 0);
+  assert(t.style == TEXT_FIT && t.lines >= 1);
+  assert(text_style("label") < 0);
   text_set(&t, TEXT_FIT, "\xe2\x9c\x85", 0);  // ✅, outside Latin-1: one '?'
   assert(t.n == 1 && t.glyph[0] == '?' - 32);
   // The ticker loops: long after the first copy has gone, the face still shows text, and both eyes do

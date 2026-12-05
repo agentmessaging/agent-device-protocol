@@ -300,7 +300,7 @@ void app_main(void) {
     snprintf(words, sizeof words, "%s x%u", what, (unsigned)restarts);
     ESP_LOGW(TAG, "restarted, reason %d: %s", why, words);
     static text_t say;
-    text_set(&say, TEXT_FIT, words, 0);
+    text_set(&say, TEXT_LABEL, words, 0);  // drawn once, so it must not run
     text_frame(&say, 0);
     for (int i = 0; i < 2; i++) {
       eye_look_t blank = {.color = eye_rgb(255, 140, 0), .overlay = text_pixel, .overlay_ctx = &say, .eye = i == LEFT ? 0 : 1};
@@ -356,7 +356,7 @@ void app_main(void) {
     if (fresh_text) {
       text_set(&text, text_style_req, req_text, now);
       text_anim = rtan < 0 ? ANIM_NONE : rtan, item_since = now;
-      text_on = true, text_until = text_ms ? now + text_ms * 1000LL : 0, expr = -1, showcase = SHOWCASE_END;
+      text_on = true, text_until = text_ms ? now + text_read_ms(&text, text_ms) * 1000LL : 0, expr = -1, showcase = SHOWCASE_END;
       demo = false;
     } else if (text_on && text_until && now > text_until) {
       text_on = false;

@@ -4,7 +4,7 @@
 #pragma once
 #include <stdint.h>
 
-enum { TEXT_FIT, TEXT_TICKER, TEXT_NUMBER };
+enum { TEXT_FIT, TEXT_TICKER, TEXT_NUMBER, TEXT_LABEL };  // label: the board's own still notices, never sent
 #define TEXT_MAX 200  // bytes of UTF-8 the eyes take (the main board advertises this bound)
 #define TEXT_GAP 60   // pixels between the two eyes, for the ticker
 
@@ -23,8 +23,10 @@ typedef struct {
 } text_t;
 
 int text_style(const char *name);  // -1 when unknown
-// Lays out UTF-8 text (characters outside Latin-1 become '?'). A fit text too long for two lines becomes a ticker.
+// Lays out UTF-8 text (characters outside Latin-1 become '?'). A fit text that is not one large line becomes a ticker.
 void text_set(text_t *t, int style, const char *utf8, int64_t now);
+// How long text set for ms stays: a ticker at least one whole pass across both eyes (0 stays 0)
+int text_read_ms(const text_t *t, int ms);
 void text_frame(text_t *t, int64_t now);  // before each frame: where the ticker is
 // The colour of upright pixel (x, y) of eye 0 (the person's left) or 1, as eye_rgb() gives it
 uint16_t text_pixel(const void *t, int eye, int x, int y);
