@@ -260,10 +260,9 @@ void app_main(void) {
   int expr = -1, expr_k = 100, expr_look = -1, expr_icon = -1;
   int64_t expr_until = 0;
   unsigned expr_seen = 0;
-  static const struct { int style; const char *text; int ms, anim; } SHOW_TEXT[] = {
-      {TEXT_NUMBER, "33%", 2500, ANIM_PULSE}, {TEXT_FIT, "WHAT!!", 2500, ANIM_SHAKE}, {TEXT_FIT, "OMG", 2500, ANIM_BOUNCE},
-      {TEXT_TICKER, "BREAKING NEWS", 12000, ANIM_NONE}};
-  enum { SHOWCASE_TEXT = EXPRESSIONS + ICON_COUNT + 4, SHOWCASE_END = SHOWCASE_TEXT + 1 };  // then one picture
+  // Power-on: three faces, about 4 s, so a restart is quick (owner, 2026-12-04: the full set took 2 minutes)
+  static const char *const QUICK[] = {"happy", "love", "wink"};
+  enum { QUICK_N = 3, SHOWCASE_TEXT = -1, SHOWCASE_END = QUICK_N };
   extern const uint8_t showcase_jpg[] asm("_binary_showcase_jpg_start"), showcase_end[] asm("_binary_showcase_jpg_end");
   bool pic_on = false;
   int64_t pic_until = 0;
@@ -325,7 +324,7 @@ void app_main(void) {
         which ^= 1;
       }
     ESP_LOGI(TAG, "test colour %d drawn", t);
-    vTaskDelay(pdMS_TO_TICKS(700));
+    vTaskDelay(pdMS_TO_TICKS(200));
   }
   heard_at = esp_timer_get_time();  // awake for a few seconds before the link decides
   int64_t setup_at = esp_timer_get_time();
@@ -391,16 +390,9 @@ void app_main(void) {
       pic_on = false;
     }
     if (fresh || fresh_text) pic_on = false;
-    if (!text_on && !pic_on && expr < 0 && showcase >= EXPRESSIONS + ICON_COUNT && showcase < SHOWCASE_TEXT) {  // then the text
-      int k = showcase++ - EXPRESSIONS - ICON_COUNT;
-      text_set(&text, SHOW_TEXT[k].style, SHOW_TEXT[k].text, now);
-      text_on = true, text_until = now + SHOW_TEXT[k].ms * 1000LL, demo = true;
-      text_anim = SHOW_TEXT[k].anim, item_since = now;
-    }
-    if (!text_on && !pic_on && expr < 0 && showcase < EXPRESSIONS + ICON_COUNT) {  // power-on: every expression 1.2 s, icon 1 s
-      bool face = showcase < EXPRESSIONS;
-      expr = face ? showcase : 0, expr_icon = face ? -1 : showcase - EXPRESSIONS, expr_k = 100, expr_look = -1;
-      expr_until = now + (face ? 1200000 : expr_icon == flames ? 4000000 : 1000000);  // an icon long enough to see it move
+    if (!text_on && !pic_on && expr < 0 && showcase < QUICK_N) {  // power-on: each face 1.3 s
+      expr = expression_index(QUICK[showcase]), expr_icon = -1, expr_k = 100, expr_look = -1;
+      expr_until = now + 1300000;
       showcase++, demo = true;
       expr_anim = -1, item_since = now;
     }
