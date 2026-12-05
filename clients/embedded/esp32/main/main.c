@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "adp.h"
+#include "esp_app_desc.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -254,6 +255,24 @@ void app_main(void) {
   }
   sodium_memzero(sk, sizeof sk);
   strlcpy(device_public_key, adp.key, sizeof device_public_key);
+  // S011: what the board is, the maker's proof that it is genuine, and the serial when the owner shares it
+  if (*CONFIG_ADP_ABOUT_MAKER && *CONFIG_ADP_ABOUT_MODEL) {
+    adp.about_maker = CONFIG_ADP_ABOUT_MAKER, adp.about_model = CONFIG_ADP_ABOUT_MODEL;
+    if (*CONFIG_ADP_ABOUT_HARDWARE) adp.about_hardware = CONFIG_ADP_ABOUT_HARDWARE;
+    adp.about_firmware = esp_app_get_description()->version;
+  }
+  static unsigned char batch_sk[64];
+  unsigned char batch_seed[32], batch_pk[32];
+  size_t seed_len = 0;
+  if (*CONFIG_ADP_BATCH_STATEMENT && !sodium_hex2bin(batch_seed, 32, CONFIG_ADP_BATCH_SEED, strlen(CONFIG_ADP_BATCH_SEED), NULL, &seed_len, NULL) && seed_len == 32) {
+    crypto_sign_seed_keypair(batch_pk, batch_sk, batch_seed);
+    adp.batch_sk = batch_sk, adp.batch_statement = CONFIG_ADP_BATCH_STATEMENT;
+  }
+  sodium_memzero(batch_seed, sizeof batch_seed);
+  if (*CONFIG_ADP_SERIAL) adp.serial = CONFIG_ADP_SERIAL;
+#ifdef CONFIG_ADP_SHARE_SERIAL
+  adp.share_serial = true;
+#endif
 #if CONFIG_ADP_SECURE
   adp.secure = true;
 #else

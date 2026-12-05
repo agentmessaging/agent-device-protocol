@@ -12,6 +12,9 @@ export function config() {
         .map((d) => [d.name, d]),
     ),
     active: state.active().key,
+    // S011: makers this operator trusts ([{ name, key }]) and revoked batch keys, in the state files "makers" and "revoked"
+    makers: state.read("makers", []),
+    revoked: state.read("revoked", []),
   };
 }
 export function save(name, value) {

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import WebSocket from "ws";
-import { identity, call, exchange, seal, open } from "../packages/sdk/index.mjs";
+import { identity, call, exchange, seal, open, makerBatch, verifyGenuine, checkAbout } from "../packages/sdk/index.mjs";
 import { ReverseHub } from "../packages/sdk/reverse.mjs";
 import { secureHello, secureFinish } from "../packages/sdk/secure.mjs";
 import { validateSchema, builtinCapabilities } from "../packages/sdk/capabilities.mjs";
@@ -45,14 +45,14 @@ test("the C core signs byte for byte like the SDK", { skip }, () => {
   assert.deepEqual(open(packet, key), body);
 });
 
-async function connect(t, { agent = AGENT, pinned = AGENT, display = true, camera = false, secure = false, isHome, speaker = false, microphone = false, listen = false, network = false, expression = false, styled = false, picture = false, onAudio } = {}) {
+async function connect(t, { agent = AGENT, pinned = AGENT, display = true, camera = false, secure = false, isHome, speaker = false, microphone = false, listen = false, network = false, expression = false, styled = false, picture = false, onAudio, extra = [], env = {} } = {}) {
   const owner = identity();
   const deviceKey = run(["key", SEED]);
   const hub = new ReverseHub({ identity: owner, getDevices: () => ({ [deviceKey]: { agent: pinned } }), ...(isHome ? { isHome } : {}), ...(onAudio ? { onAudio } : {}) });
   hub.server.listen(0, "127.0.0.1");
   await once(hub.server, "listening");
   const origin = "http://127.0.0.1:" + hub.server.address().port;
-  const child = spawn(bin, ["bridge", SEED, owner.key, agent, ...(display ? ["display"] : []), ...(camera ? ["camera"] : []), ...(secure ? ["secure"] : []), ...(speaker ? ["speaker"] : []), ...(microphone ? ["microphone"] : []), ...(listen ? ["listen"] : []), ...(network ? ["network"] : []), ...(expression ? ["expression"] : []), ...(styled ? ["styled"] : []), ...(picture ? ["picture"] : [])]);
+  const child = spawn(bin, ["bridge", SEED, owner.key, agent, ...(display ? ["display"] : []), ...(camera ? ["camera"] : []), ...(secure ? ["secure"] : []), ...(speaker ? ["speaker"] : []), ...(microphone ? ["microphone"] : []), ...(listen ? ["listen"] : []), ...(network ? ["network"] : []), ...(expression ? ["expression"] : []), ...(styled ? ["styled"] : []), ...(picture ? ["picture"] : []), ...extra], { env: { ...process.env, ...env } });
   const shown = [], refused = [];
   createInterface({ input: child.stderr }).on("line", (l) => shown.push(l));
   // Stands in for the ESP32's Wi-Fi and WebSocket: one frame per line each way ("T text" or "B hex" when secure)
@@ -466,4 +466,31 @@ test("the C core closes on a changed, replayed or plain message after the key ex
     const [code] = await d.exited;
     assert.notEqual(code, 0, attack);
   }
+});
+
+test("S011: the C core says what it is, proves it is genuine for this request, and shares the serial only when granted", { skip }, async (t) => {
+  const maker = identity();
+  const batchSeed = "11".repeat(32);
+  const batchKey = run(["key", batchSeed]);
+  const statement = makerBatch(maker.secret, { maker: "Acme", model: "Bear 1", batchKey, notAfter: new Date(Date.now() + 86400000).toISOString() });
+  const s = await connect(t, { extra: ["about", "batch=" + batchSeed, "serial"], env: { ADP_BATCH_STATEMENT: JSON.stringify(statement) } });
+  await once(s.hub, "connected");
+  const reg = await call(s.endpoint, s.owner, s.deviceKey);
+  assert.deepEqual(checkAbout(reg.about), { maker: "Acme", model: "Bear 1", hardware: "rev B", firmware: "1.2.0" });
+  assert.equal(reg.serial, "SN-0001");
+  const check = (r, challenge = r.challenge) => verifyGenuine(r.genuine, { deviceKey: s.deviceKey, controllerKey: s.owner.key, challenge, about: checkAbout(r.about), makers: [{ name: "Acme", key: maker.key }] });
+  assert.deepEqual(check(reg), { state: "genuine", maker: "Acme", model: "Bear 1" });
+  // A proof from one request does not pass for the next one
+  const next = await call(s.endpoint, s.owner, s.deviceKey);
+  assert.equal(check(reg, next.challenge).state, "not-verified");
+  assert.equal(check(next).state, "genuine");
+});
+
+test("S011: without them, the C core sends no about, genuine or serial", { skip }, async (t) => {
+  const s = await connect(t);
+  await once(s.hub, "connected");
+  const reg = await call(s.endpoint, s.owner, s.deviceKey);
+  assert.equal(reg.about, undefined);
+  assert.equal(reg.genuine, undefined);
+  assert.equal(reg.serial, undefined);
 });

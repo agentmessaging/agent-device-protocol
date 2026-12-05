@@ -72,6 +72,15 @@ typedef struct {
   // Up to ADP_NETWORKS names, and the one in use ("" for none). Returns how many, or -1.
   int (*net_list)(char names[][33], char current[33], void *user);
   const char *wake_phrase;  // set while the owner's listen grant is on (S004); needs microphone
+  // S011: what the device is (maker and model needed, the rest optional); sent when maker and model are set
+  const char *about_maker, *about_model, *about_hardware, *about_firmware;
+  // S011: the batch key (libsodium secret key) and the maker's signed statement for it ({"body":..,"signature":..});
+  // with both, every registration carries genuine.proof, bound to this device, controller and challenge
+  const unsigned char *batch_sk;
+  const char *batch_statement;
+  // S011: the serial number, sent only while the owner's local grant shares it
+  const char *serial;
+  bool share_serial;
   void *user;
   // S003: connect through /v1/secure and refuse anything that is not encrypted
   bool secure;

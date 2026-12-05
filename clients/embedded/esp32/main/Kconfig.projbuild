@@ -222,4 +222,41 @@ menu "Agent Device Protocol"
             restarts. Plain HTTP and no signature: only for a board on a bench, on a network you trust. Needs the
             two-slot partition table (partitions-8mb-ota.csv) and CONFIG_ESP_HTTPS_OTA_ALLOW_HTTP. Empty: off.
 
+    config ADP_ABOUT_MAKER
+        string "Maker (S011 about)"
+        default ""
+        help
+            Who made the device, sent in every registration with the model. Empty: no about.
+
+    config ADP_ABOUT_MODEL
+        string "Model (S011 about)"
+        default ""
+
+    config ADP_ABOUT_HARDWARE
+        string "Hardware revision (S011 about)"
+        default ""
+
+    config ADP_BATCH_SEED
+        string "Batch key seed, hex (S011 genuine; TEST ONLY)"
+        default ""
+        help
+            64 hex characters: the seed of the maker's batch key. Here it is part of the firmware, which is only
+            for a test on a bench: a product keeps the batch key in encrypted flash or a secure element.
+
+    config ADP_BATCH_STATEMENT
+        string "Maker's signed batch statement (S011 genuine)"
+        default ""
+        help
+            The maker's signed packet {"body":...,"signature":...} for the batch key above.
+
+    config ADP_SERIAL
+        string "Serial number (S011)"
+        default ""
+
+    config ADP_SHARE_SERIAL
+        bool "The owner shares the serial number"
+        default n
+        help
+            The owner's local grant: the serial number goes in registrations only when this is on.
+
 endmenu

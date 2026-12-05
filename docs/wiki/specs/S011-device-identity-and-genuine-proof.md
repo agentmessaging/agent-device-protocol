@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Proposed |
+| Status | Accepted 2026-12-04 (owner: "It is ok, let's build it") |
 | Date | 2026-12-04 |
 | Owner | Unassigned |
 | Work | [F014](../backlog/F014-device-identity.md); related [F008](../backlog/F008-esp32-eyes-and-ears.md) |
@@ -57,17 +57,17 @@ At the factory, the maker makes one Ed25519 key pair for a batch of devices, the
 
 `batchKey` is the batch's public key, unpadded base64url. `notAfter` is an ISO 8601 date. The batch private key is stored on each device of the batch, in storage that the device's own programs cannot read out. On a board with flash encryption and secure boot, that is encrypted flash; a secure element is better.
 
-At each discovery, the device adds to `register` (proposed):
+At each discovery, the device adds to `register`:
 
 ```
-genuine: {statement, statementSignature, proof}
+genuine: {statement, proof}
 ```
 
-`proof` is the batch key's signature over `{type:"genuine",version:1,deviceKey,controllerKey,challenge}`, with the device key, the controller's key and the discovery request's one-use challenge. So a proof cannot be copied to another device, another controller or another request.
+Both are signed packets in the protocol's own form (`{body, signature}`, the same signature domain as every other packet). `statement` is the maker's signed batch statement above. `proof` is signed with the batch key and carries `{type:"genuine",version:1,deviceKey,controllerKey,challenge}`, with the device key, the controller's key and the discovery request's one-use challenge. So a proof cannot be copied to another device, another controller or another request.
 
 The controller verifies, in this order:
 
-1. `statementSignature` against a maker root key that its operator trusts. The operator adds trusted makers locally. There is no central list.
+1. The statement's signature against a maker root key that its operator trusts. The operator adds trusted makers locally. There is no central list.
 2. `notAfter` is not past, and the batch key is not on the operator's revoked list.
 3. `proof` against `batchKey`, with this device key, this controller key and this challenge.
 4. `about.maker` and `about.model` are the same as in the statement.

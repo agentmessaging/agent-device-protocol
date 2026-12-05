@@ -171,6 +171,15 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[i], "picture")) adp.show_picture = picture, adp.play_video = video, adp.animations = host_animations, adp.animation_count = 7;
     if (!strcmp(argv[i], "microphone")) adp.microphone = true;
     if (!strcmp(argv[i], "listen")) adp.wake_phrase = "hey bruce";
+    // S011: what it is; a batch key (hex seed) with the maker's statement from ADP_BATCH_STATEMENT; a shared serial
+    if (!strcmp(argv[i], "about")) adp.about_maker = "Acme", adp.about_model = "Bear 1", adp.about_hardware = "rev B", adp.about_firmware = "1.2.0";
+    if (!strncmp(argv[i], "batch=", 6)) {
+      static unsigned char batch_sk[64], batch_pk[32], seed[32];
+      if (sodium_hex2bin(seed, 32, argv[i] + 6, 64, NULL, NULL, NULL)) return 2;
+      crypto_sign_seed_keypair(batch_pk, batch_sk, seed);
+      adp.batch_sk = batch_sk, adp.batch_statement = getenv("ADP_BATCH_STATEMENT");
+    }
+    if (!strcmp(argv[i], "serial")) adp.serial = "SN-0001", adp.share_serial = true;
     if (!strcmp(argv[i], "network")) {
       adp.net_add = net_add;
       adp.net_remove = net_remove;

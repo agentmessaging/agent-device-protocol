@@ -13,7 +13,7 @@ import {
   EXPRESSIONS,
   LOOKS,
 } from "../../packages/sdk/capabilities.mjs";
-import { call, exchange } from "@ai-maestro/device-sdk";
+import { call, exchange, checkAbout, checkSerial, verifyGenuine } from "@ai-maestro/device-sdk";
 import { streamMedia, wav } from "../../packages/sdk/media.mjs";
 import { config, state } from "./registry.mjs";
 import { self } from "../../packages/sdk/state.mjs";
@@ -228,6 +228,17 @@ export async function executeTool(
             capabilities: r.capabilities,
             streams: r.streams,
             capabilityDefinitions: r.capabilityDefinitions,
+            // S011: what it says it is, whether a maker this controller trusts vouches for it, the serial if shared
+            about: checkAbout(r.about),
+            genuine: verifyGenuine(r.genuine, {
+              deviceKey: device.key,
+              controllerKey: identity.key,
+              challenge: r.challenge,
+              about: checkAbout(r.about),
+              makers: registry.makers ?? [],
+              revoked: registry.revoked ?? [],
+            }),
+            serial: checkSerial(r.serial),
           };
         } catch {
           return { name, online: false };
