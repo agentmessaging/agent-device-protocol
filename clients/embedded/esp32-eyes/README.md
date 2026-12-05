@@ -6,12 +6,16 @@ and every 2 seconds. This board only listens.
 
 | State | Eyes |
 | --- | --- |
-| `idle` | cyan, look around, blink |
-| `hear` | green, wide, look at you (recording) |
-| `think` | purple, look up and aside (the clip went to the agent) |
-| `talk` | amber, the pupils pulse (speech playing) |
+| `idle` | look around, blink |
+| `hear` | wide, look at you (recording) |
+| `think` | narrowed, look up and aside: concentrating (the clip went to the agent) |
+| `talk` | the pupils pulse (speech playing) |
 | `sleep` | closed, a thin line (not connected, or no line for 6 s) |
-| `setup` | amber, slow blink (Bluetooth setup mode) |
+| `setup` | slow blink (Bluetooth setup mode) |
+
+The eyes are always the same blue. A state or a feeling shows in their shape and movement, never in a new colour,
+because a colour that changes for a reason a person cannot read is confusing. The one exception is `angry`, which is
+red. Text is drawn in the same blue. A status light, if a toy needs one, is a separate LED, not the eyes.
 
 ## Wiring (Seeed XIAO ESP32-C5, two GC9A01 1.28" round displays)
 
