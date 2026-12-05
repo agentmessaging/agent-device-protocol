@@ -7,7 +7,7 @@
 #include "font.h"
 
 static const char *const STYLES[] = {"fit", "ticker", "number"};
-enum { WIDE = 190, SPEED = 150 };  // usable width across a round eye; ticker pixels a second
+enum { WIDE = 190, SPEED = 150, FIT_MIN_SCALE = 8 };  // usable width across a round eye; ticker pixels a second
 
 int text_style(const char *name) {
   for (int i = 0; i < 3; i++)
@@ -63,16 +63,20 @@ void text_set(text_t *t, int style, const char *utf8, int64_t now) {
     t->lines = 1, t->count[0] = t->n, t->width[0] = run_w(t, 0, t->n), t->top[0] = 120 - t->cell / 2;
     return;
   }
-  if (style == TEXT_FIT) {  // one line as large as it fits (from 3.5x down by quarters), else two lines split at a space
+  // fit: one line, large (3.5x down to 2x), for a short word such as "WHAT!!"; longer text runs as a ticker, so a
+  // person can read it. A label (the board's own still notices) may shrink to 1x and take two lines instead.
+  if (style == TEXT_FIT || style == TEXT_LABEL) {
+    bool label = style == TEXT_LABEL;
+    t->style = TEXT_FIT;
     ramp(t, 255, 255, 255);
     int caps = FONT_CAP_BOTTOM - FONT_CAP_TOP;
-    for (t->scale = 14; t->scale >= 4; t->scale--)
+    for (t->scale = 14; t->scale >= (label ? 4 : FIT_MIN_SCALE); t->scale--)
       if (run_w(t, 0, t->n) <= chord(caps * t->scale / 4)) {
         t->lines = 1, t->count[0] = t->n, t->width[0] = run_w(t, 0, t->n), t->top[0] = cap_top(t, 120);
         return;
       }
     int best = -1, best_w = 1 << 30;
-    for (t->scale = 8; t->scale >= 4 && best < 0; t->scale--)
+    for (t->scale = 8; label && t->scale >= 4 && best < 0; t->scale--)
       for (int i = 0; i < t->n; i++)
         if (t->glyph[i] == 0) {  // a space
           int a = run_w(t, 0, i), b = run_w(t, i + 1, t->n - i - 1), w = a > b ? a : b;
@@ -118,6 +122,13 @@ static void ticker_columns(text_t *t, int eye, int64_t moved) {
     t->at[eye][0][x] = i < t->n ? i : -1;
     t->gx[eye][0][x] = (uint8_t)gx;
   }
+}
+
+int text_read_ms(const text_t *t, int ms) {
+  if (ms == 0 || t->style != TEXT_TICKER) return ms;
+  // A running line stays until its last letter has crossed both eyes once, and a moment more
+  int pass = (240 * 2 + TEXT_GAP + t->width[0]) * 1000 / SPEED + 500;
+  return ms > pass ? ms : pass;
 }
 
 void text_frame(text_t *t, int64_t now) {

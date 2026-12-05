@@ -30,7 +30,8 @@ A device that advertises `display.text` with only `text` (the SDK's `PLAIN_TEXT`
 
 - A device advertises the styles it draws as the enum of `style`. It advertises `durationMs` when it has a face to go back to. A controller sends `style` and `durationMs` only to a device that lists them, and a style only from its list.
 - `number` text is 1 to 12 characters of digits, `-`, `.`, `,`, `:`, `%` and spaces, with at least one digit. The controller refuses other text with this style.
-- A `fit` text that does not fit may be shown as a ticker.
+- A `fit` text that does not fit at a size easy to read (more than a short word) may be shown as a ticker.
+- A ticker stays until it has crossed the face once, even when `durationMs` is shorter, so that it can be read. `durationMs` 0 is unchanged.
 - The order of S007 applies: the capture and listening signs first, then the device's setup and no-controller states, then the text. A text replaces the current expression or text at once, and the expression does not come back after it. Calls are not queued; at most 4 a second.
 - The grant is the existing local `display.text` grant.
 
