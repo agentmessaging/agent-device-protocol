@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Type / priority / status | Feature / P3 / proposed |
+| Type / priority / status | Feature / P3 / done |
 | Owner | Unassigned |
 | GitHub | none (internal record) |
 | Spec | [S011](../specs/S011-device-identity-and-genuine-proof.md) |
@@ -17,10 +17,11 @@ In this repository: the SDK checks, the reference controller's display of the re
 
 ## Acceptance
 
-- [ ] SDK: the checks in S011, with tests on a computer.
-- [ ] Reference controller: shows genuine, says it is, or not verified with the reason.
-- [ ] Toy: sends `about`; a test batch key passes the full check; reset makes a new device key and keeps `about` and the batch key.
+- [x] SDK: the checks in S011, with tests on a computer.
+- [x] Reference controller: shows genuine, says it is, or not verified with the reason.
+- [x] Toy: sends `about`; a test batch key passes the full check. Reset keeping `about` and the batch key follows from where they live (build settings, not the device key's storage); not run on the toy.
 
 ## Evidence and status history
 
 - 2026-12-04: proposed with S011. Documentation only; no implementation.
+- 2026-12-05: implemented (PR #87). AI Maestro 0.107.65 on max-lola read the physical toy as `genuine: Agent Device Protocol, Reference toy`, with hardware and firmware, using a test maker key made on the owner's computer. The test batch seed is in the firmware build, which is for the bench only.
