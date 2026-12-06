@@ -7,10 +7,13 @@
 
 #include "driver/ledc.h"
 #include "esp_timer.h"
+#if CONFIG_ADP_LIGHT_RING
 #include "led_strip.h"
+#endif
 
 #define CAMERA LEDC_CHANNEL_2
 #define RECORDING LEDC_CHANNEL_3
+#define STATUS LEDC_CHANNEL_4  // the plain status LED, when there is no ring
 #define RING_LEDS 7
 #define LINGER_US 3000000  // the camera light stays 3 s after the camera stops
 #define STALE_US 15000000  // no activity for 15 s: the controller is gone (v1 activity)
@@ -22,12 +25,16 @@ typedef struct {
   float low, period_s;  // breath from low to full; period 0 is steady at full
 } look_t;
 
-// working: amber breathing; waiting (needs you): magenta, a faster pulse; idle (ready): soft steady green;
-// unknown, or no word from the controller: dim blue, slow
+// Ring: working amber breathing; waiting (needs you) magenta, a faster pulse; idle (ready) soft steady green;
+// unknown, or no word from the controller, dim blue, slow. A plain LED shows the same by how it glows only.
+#if CONFIG_ADP_LIGHT_RING
 static const look_t WORKING = {255, 120, 0, 0.15f, 2.4f}, WAITING = {255, 0, 160, 0.10f, 1.0f},
                     IDLE = {0, 255, 60, 0.35f, 0}, GONE = {0, 40, 255, 0.0f, 4.0f};
-
 static led_strip_handle_t ring;
+#else
+static const look_t WORKING = {255, 255, 255, 0.05f, 2.4f}, WAITING = {255, 255, 255, 0.0f, 0.6f},
+                    IDLE = {255, 255, 255, 0.12f, 0}, GONE = {255, 255, 255, 0.0f, 0};
+#endif
 static volatile bool camera;
 static volatile int64_t camera_until, activity_at;
 static const look_t *volatile look = &GONE;
@@ -50,9 +57,14 @@ static void step(void *arg) {
   } else {
     k = l->low;
   }
+#if CONFIG_ADP_LIGHT_RING
   float s = k * RING_MAX / 255.0f;
   for (int i = 0; i < RING_LEDS; i++) led_strip_set_pixel(ring, i, (uint32_t)(l->r * s), (uint32_t)(l->g * s), (uint32_t)(l->b * s));
   led_strip_refresh(ring);
+#else
+  if (l == &GONE) k = now % 4000000 < 300000 ? 0.6f : 0.0f;  // no word: a short blink every 4 s
+  set(STATUS, (int)(255 * k * k));  // squared: the eye sees brightness on a curve
+#endif
 }
 
 static void channel(ledc_channel_t ch, int gpio) {
@@ -67,10 +79,14 @@ void adp_lights_init(void) {
   ledc_timer_config(&t);
   channel(CAMERA, CONFIG_ADP_LIGHT_CAMERA_GPIO);
   channel(RECORDING, CONFIG_ADP_LIGHT_RECORDING_GPIO);
+#if CONFIG_ADP_LIGHT_RING
   led_strip_config_t sc = {.strip_gpio_num = CONFIG_ADP_LIGHT_RING_GPIO, .max_leds = RING_LEDS,
                            .led_model = LED_MODEL_WS2812, .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB};
   led_strip_rmt_config_t rc = {.clk_src = RMT_CLK_SRC_DEFAULT, .resolution_hz = 10 * 1000 * 1000};
   if (led_strip_new_rmt_device(&sc, &rc, &ring) != ESP_OK) return;  // no ring: the two LEDs still work
+#else
+  channel(STATUS, CONFIG_ADP_LIGHT_RING_GPIO);
+#endif
   esp_timer_create_args_t a = {.callback = step, .name = "status-lights"};
   esp_timer_handle_t tick;
   esp_timer_create(&a, &tick);

@@ -24,11 +24,20 @@ menu "Agent Device Protocol"
             On the XIAO ESP32-S3: D9 is GPIO8.
 
     config ADP_LIGHT_RING_GPIO
-        int "Status ring data pin (WS2812 DIN)"
+        int "Status light pin (WS2812 DIN, or a plain LED)"
         depends on ADP_LIGHTS
         default 7
         help
             On the XIAO ESP32-S3: D8 is GPIO7.
+
+    config ADP_LIGHT_RING
+        bool "The status light is a WS2812 ring (off: one plain LED)"
+        depends on ADP_LIGHTS
+        default n
+        help
+            On: a 7-LED WS2812 ring, colour by status. Off: one plain LED (through a resistor to ground)
+            that shows the status by how it glows: slow breathing while working, a fast pulse when the
+            agent needs you, dim and steady when ready, a slow blink with no word from the controller.
 
     config ADP_EYES
         bool "Send the board's state to an eyes board (UART)"
