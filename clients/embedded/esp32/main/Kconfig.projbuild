@@ -1,5 +1,35 @@
 menu "Agent Device Protocol"
 
+    config ADP_LIGHTS
+        bool "Status lights: recording and camera LEDs, and a status ring"
+        default n
+        help
+            Lights of the device's own, on wires: a recording LED (the microphone records for the agent) and a
+            camera LED (the camera captures), each from its pin through a 220-330 Ohm resistor to ground, and a
+            7-LED WS2812 ring that always glows in the agent's status colour, from the controller's activity
+            events. The capture sign on the board's own LED stays as it is.
+
+    config ADP_LIGHT_CAMERA_GPIO
+        int "Camera light pin"
+        depends on ADP_LIGHTS
+        default 9
+        help
+            On the XIAO ESP32-S3: D10 is GPIO9 (free when no SD card is used).
+
+    config ADP_LIGHT_RECORDING_GPIO
+        int "Recording light pin"
+        depends on ADP_LIGHTS
+        default 8
+        help
+            On the XIAO ESP32-S3: D9 is GPIO8.
+
+    config ADP_LIGHT_RING_GPIO
+        int "Status ring data pin (WS2812 DIN)"
+        depends on ADP_LIGHTS
+        default 7
+        help
+            On the XIAO ESP32-S3: D8 is GPIO7.
+
     config ADP_EYES
         bool "Send the board's state to an eyes board (UART)"
         default n

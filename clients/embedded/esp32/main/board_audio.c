@@ -27,6 +27,7 @@ void adp_sign_hold(void);
 void adp_sign_release(int linger_ms);
 void adp_sign_listening(bool on);
 #include "board_eyes.h"
+#include "board_lights.h"
 bool adp_wake_init(void);  // wake.cc
 void adp_wake_reset(void);
 bool adp_wake_feed(const int16_t *s, int n);
@@ -84,6 +85,7 @@ static int record(int16_t *pcm, int nobody_ms, bool followup, const adp_vad_t *r
   stop_play = !fixed;  // the microphone must not pick up the agent (except in the debug speaker check)
   cancel_followup = false;
   adp_sign_hold();
+  adp_lights_recording(true);
   adp_eyes_hearing(true, false);
   esp_err_t err = ESP_OK;
   size_t got;
@@ -126,6 +128,7 @@ static int record(int16_t *pcm, int nobody_ms, bool followup, const adp_vad_t *r
   float floor_db = vad.quiet_db;
   if (!mic_on) i2s_channel_disable(mic);
   adp_sign_release(500);
+  adp_lights_recording(false);
   adp_eyes_hearing(false, spoke && !fixed);
   ESP_LOGI(TAG, "Talk: %d ms heard, speech %s, room %.1f dBFS", n * 1000 / RATE, spoke ? "yes" : "no", floor_db);
   talking = false;
