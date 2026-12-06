@@ -35,8 +35,8 @@ static const look_t WORKING = {255, 120, 0, 0.15f, 2.4f}, WAITING = {255, 0, 160
                     IDLE = {0, 255, 60, 0.35f, 0}, GONE = {0, 40, 255, 0.0f, 4.0f};
 static led_strip_handle_t ring;
 #else
-static const look_t WORKING = {255, 255, 255, 0.2f, 2.4f}, WAITING = {255, 255, 255, 0.0f, 0.6f},
-                    IDLE = {255, 255, 255, 0.45f, 0}, GONE = {255, 255, 255, 0.0f, 0};
+static const look_t WORKING = {255, 255, 255, 0.3f, 2.4f}, WAITING = {255, 255, 255, 0.0f, 0.6f},
+                    IDLE = {255, 255, 255, 1.0f, 0}, GONE = {255, 255, 255, 0.0f, 0};
 #endif
 static volatile bool camera;
 static volatile int64_t camera_until, activity_at;
