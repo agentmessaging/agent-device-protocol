@@ -423,6 +423,7 @@ static cJSON *registration(adp_t *adp, cJSON *r) {
   cJSON_AddStringToObject(r, "bootId", adp->boot_id);
   cJSON_AddStringToObject(r, "revision", adp->revision);
   cJSON_AddStringToObject(r, "assignedAgent", adp->agent);
+  if (adp->on_activity) cJSON_AddItemToArray(cJSON_AddArrayToObject(r, "events"), cJSON_CreateString("activity"));
   cJSON_AddItemToArray(caps, cJSON_CreateString("device.health"));
   cJSON_AddItemToObject(defs, "device.health", definition("any", NULL));
   if (adp->show_text || adp->show_styled) {
@@ -715,6 +716,36 @@ static cJSON *invoke(adp_t *adp, const cJSON *msg, cJSON *r) {
   return r;
 }
 
+// A short label for people (activity label and hearing): 1 to 64 characters, no control characters
+static bool short_label(const cJSON *v) {
+  if (!cJSON_IsString(v)) return false;
+  size_t n = strlen(v->valuestring), chars = 0;
+  for (size_t i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)v->valuestring[i];
+    if (c < 0x20 || c == 0x7f) return false;
+    if ((c & 0xc0) != 0x80) chars++;
+  }
+  return chars >= 1 && chars <= 64;
+}
+
+// The state of a valid activity event for this device's assigned agent, or NULL (as clients/linux/server.mjs checks it)
+static const char *activity_state(adp_t *adp, const cJSON *msg) {
+  static const char *const states[] = {"working", "waiting", "idle", "unknown"};
+  static const char *const keys[] = {"type", "id", "challenge", "to", "assignedAgent", "state", "active", "label", "hearing"};
+  for (const cJSON *k = msg ? msg->child : NULL; k; k = k->next) {
+    bool known = false;
+    for (size_t i = 0; i < sizeof keys / sizeof *keys; i++) known |= !strcmp(k->string, keys[i]);
+    if (!known) return NULL;
+  }
+  const cJSON *active = field(msg, "active"), *label = field(msg, "label"), *hearing = field(msg, "hearing");
+  if (!is(field(msg, "assignedAgent"), adp->agent) || (active && !cJSON_IsBool(active)) ||
+      (label && !short_label(label)) || (hearing && !short_label(hearing)))
+    return NULL;
+  for (size_t i = 0; i < sizeof states / sizeof *states; i++)
+    if (is(field(msg, "state"), states[i])) return states[i];
+  return NULL;
+}
+
 // One signed v1 request, as clients/linux/server.mjs answers it on POST /v1/request.
 static cJSON *request(adp_t *adp, const cJSON *packet, int64_t now, int *status) {
   cJSON *msg = packet ? open_packet(packet, adp->owner_pk) : NULL;
@@ -728,6 +759,7 @@ static cJSON *request(adp_t *adp, const cJSON *packet, int64_t now, int *status)
     return error_body("invalid_request");
   }
   adp->challenges[slot].until = 0;  // one use, consumed before dispatch
+  uint32_t order = adp->challenges[slot].order;
   cJSON *r = cJSON_CreateObject();
   cJSON_AddStringToObject(r, "to", adp->owner_key);
   cJSON_AddStringToObject(r, "id", id->valuestring);
@@ -736,7 +768,18 @@ static cJSON *request(adp_t *adp, const cJSON *packet, int64_t now, int *status)
     registration(adp, r);
   else if (is(type, "invoke"))
     invoke(adp, msg, r);
-  else {  // activity, proposal, media and speaker are not offered by this client
+  else if (is(type, "activity") && adp->on_activity) {
+    const char *state = activity_state(adp, msg);
+    if (!state || order <= adp->activity_order) {
+      cJSON_Delete(r);
+      cJSON_Delete(msg);
+      *status = state ? 409 : 400;
+      return error_body(state ? "superseded" : "invalid_activity");
+    }
+    adp->activity_order = order;
+    adp->on_activity(state, adp->user);
+    cJSON_AddStringToObject(r, "type", "activity.ack");
+  } else {  // activity, proposal, media and speaker are not offered by this client
     cJSON_AddStringToObject(r, "type", "result");
     cJSON_AddFalseToObject(r, "ok");
     cJSON_AddStringToObject(r, "error", "denied");
@@ -751,6 +794,7 @@ static cJSON *challenge(adp_t *adp, int64_t now, int *status) {
     if (adp->challenges[i].until > now) continue;
     nonce(adp->challenges[i].value);
     adp->challenges[i].until = now + 30000;
+    adp->challenges[i].order = ++adp->challenge_order;
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "challenge", adp->challenges[i].value);
     *status = 200;

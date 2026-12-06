@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "board_lights.h"
 #include "esp_camera.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -59,6 +60,7 @@ int adp_board_camera_init(void) {
 int adp_board_snapshot(unsigned char **jpeg, size_t *len, void *user) {
   (void)user;
   adp_sign_hold();  // the sign is lit before the sensor starts
+  adp_lights_camera(true);
   int rc = -1;
   free(reserve);  // the camera's block
   reserve = NULL;
@@ -78,6 +80,7 @@ int adp_board_snapshot(unsigned char **jpeg, size_t *len, void *user) {
   }
   reserve = heap_caps_malloc(RESERVE, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);  // for the next picture
   adp_sign_release(3000);  // at least three seconds after the picture
+  adp_lights_camera(false);
   if (rc) ESP_LOGW(TAG, "Snapshot failed");
   return rc;
 }

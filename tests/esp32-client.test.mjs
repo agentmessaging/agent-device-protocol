@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import WebSocket from "ws";
-import { identity, call, exchange, seal, open, makerBatch, verifyGenuine, checkAbout } from "../packages/sdk/index.mjs";
+import { identity, call, exchange, publishActivity, seal, open, makerBatch, verifyGenuine, checkAbout } from "../packages/sdk/index.mjs";
 import { ReverseHub } from "../packages/sdk/reverse.mjs";
 import { secureHello, secureFinish } from "../packages/sdk/secure.mjs";
 import { validateSchema, builtinCapabilities } from "../packages/sdk/capabilities.mjs";
@@ -95,6 +95,25 @@ test("the C core connects to the SDK hub and answers discovery, health and text"
   assert.equal((await invoke("display.text", { text: "x".repeat(4097) })).error, "invalid_arguments");
   assert.equal((await invoke("device.health", { extra: 1 })).error, "invalid_arguments");
   assert.equal((await invoke("camera.snapshot")).error, "denied");
+});
+
+test("the C core takes the agent's activity events in order and checks them, only when the board shows them", { skip }, async (t) => {
+  const s = await connect(t, { extra: ["activity"] });
+  await once(s.hub, "connected");
+  assert.deepEqual((await call(s.endpoint, s.owner, s.deviceKey)).events, ["activity"]);
+  const send = (state, agent = AGENT, extra = {}) =>
+    exchange(s.endpoint, s.owner, s.deviceKey, { type: "activity", assignedAgent: agent, state, ...extra }, "activity.ack");
+  assert.equal((await publishActivity(s.endpoint, s.owner, s.deviceKey, AGENT, "working", fetch, true, "Bruce")).type, "activity.ack");
+  await send("waiting");
+  await send("idle", AGENT, { label: "Bruce", hearing: "this house" });
+  for (const [state, agent, extra] of [["sleeping"], ["working", "other@acme.aimaestro.local"], ["working", AGENT, { label: "" }], ["working", AGENT, { color: "red" }], ["working", AGENT, { active: "yes" }]])
+    await assert.rejects(send(state, agent, extra));
+  assert.deepEqual(s.shown.filter((l) => l.startsWith("ACTIVITY")), ["ACTIVITY working", "ACTIVITY waiting", "ACTIVITY idle"]);
+
+  const plain = await connect(t);
+  await once(plain.hub, "connected");
+  assert.equal((await call(plain.endpoint, plain.owner, plain.deviceKey)).events, undefined);
+  await assert.rejects(publishActivity(plain.endpoint, plain.owner, plain.deviceKey, AGENT, "working"));
 });
 
 test("the C core offers no display unless the board has one", { skip }, async (t) => {

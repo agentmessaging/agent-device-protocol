@@ -25,6 +25,8 @@ CONFIG_ADP_SETUP_MODE=y
 
 # Eyes on D6 (GPIO43, the UART console's pin): the console runs on USB Serial/JTAG only (board-console.py reads it)
 CONFIG_ADP_EYES=y
+# Our own lights: recording and camera LEDs, and the status ring (board_lights.c)
+CONFIG_ADP_LIGHTS=y
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
 # S011: what this board is (the reference toy); its firmware version comes from the build
