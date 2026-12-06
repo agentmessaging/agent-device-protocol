@@ -41,6 +41,7 @@ static const look_t WORKING = {255, 255, 255, 0.2f, 2.4f}, WAITING = {255, 255, 
 static volatile bool camera;
 static volatile int64_t camera_until, activity_at;
 static const look_t *volatile look = &GONE;
+static volatile int64_t test_until;  // a debug-console test holds the LEDs as set
 
 static void set(ledc_channel_t ch, int duty) {
   ledc_set_duty(LEDC_LOW_SPEED_MODE, ch, duty);
@@ -51,6 +52,7 @@ static void set(ledc_channel_t ch, int duty) {
 static void step(void *arg) {
   (void)arg;
   int64_t now = esp_timer_get_time();
+  if (now < test_until) return;
   set(CAMERA, camera || now < camera_until ? 255 : 0);
   const look_t *l = activity_at && now - activity_at < STALE_US ? look : &GONE;
   float k = 1.0f;
@@ -109,6 +111,15 @@ void adp_lights_camera(bool on) {
   if (!on) camera_until = esp_timer_get_time() + LINGER_US;
   camera = on;
   if (on) set(CAMERA, 255);  // lit before the sensor starts
+}
+
+// Debug console "led NAME 0-255": hold one LED at that brightness for 10 s (NAME camera, recording or status)
+bool adp_lights_test(const char *name, int duty) {
+  ledc_channel_t ch = !strcmp(name, "camera") ? CAMERA : !strcmp(name, "recording") ? RECORDING : STATUS;
+  if (strcmp(name, "camera") && strcmp(name, "recording") && strcmp(name, "status")) return false;
+  test_until = esp_timer_get_time() + 10000000;
+  set(ch, duty < 0 ? 0 : duty > 255 ? 255 : duty);
+  return true;
 }
 
 void adp_lights_recording(bool on) { set(RECORDING, on ? 255 : 0); }

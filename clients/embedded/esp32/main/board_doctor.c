@@ -90,8 +90,9 @@ static void play_tone(void *arg) {
   tone_job_t *job = arg;
   static int16_t buf[256];
   int total = RATE * job->ms / 1000;
+  // Quiet (1500, was 8000): the tone at every start scared people nearby (2026-12-05)
   for (int done = 0; done < total; done += 256) {
-    for (int i = 0; i < 256; i++) buf[i] = (int16_t)(8000 * sin(2 * M_PI * TONE_HZ * (done + i) / RATE));
+    for (int i = 0; i < 256; i++) buf[i] = (int16_t)(1500 * sin(2 * M_PI * TONE_HZ * (done + i) / RATE));
     size_t w;
     i2s_channel_write(job->tx, buf, sizeof buf, &w, 1000);
   }
