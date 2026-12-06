@@ -7,6 +7,9 @@
 
 #include "driver/ledc.h"
 #include "esp_timer.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #if CONFIG_ADP_LIGHT_RING
 #include "led_strip.h"
 #endif
@@ -32,8 +35,8 @@ static const look_t WORKING = {255, 120, 0, 0.15f, 2.4f}, WAITING = {255, 0, 160
                     IDLE = {0, 255, 60, 0.35f, 0}, GONE = {0, 40, 255, 0.0f, 4.0f};
 static led_strip_handle_t ring;
 #else
-static const look_t WORKING = {255, 255, 255, 0.05f, 2.4f}, WAITING = {255, 255, 255, 0.0f, 0.6f},
-                    IDLE = {255, 255, 255, 0.12f, 0}, GONE = {255, 255, 255, 0.0f, 0};
+static const look_t WORKING = {255, 255, 255, 0.2f, 2.4f}, WAITING = {255, 255, 255, 0.0f, 0.6f},
+                    IDLE = {255, 255, 255, 0.45f, 0}, GONE = {255, 255, 255, 0.0f, 0};
 #endif
 static volatile bool camera;
 static volatile int64_t camera_until, activity_at;
@@ -70,13 +73,16 @@ static void step(void *arg) {
 static void channel(ledc_channel_t ch, int gpio) {
   ledc_channel_config_t c = {.gpio_num = gpio, .speed_mode = LEDC_LOW_SPEED_MODE, .channel = ch,
                              .timer_sel = LEDC_TIMER_2, .duty = 0};
-  ledc_channel_config(&c);
+  esp_err_t e = ledc_channel_config(&c);
+  if (e) ESP_LOGW("lights", "LED on GPIO%d did not start: %s", gpio, esp_err_to_name(e));
 }
 
 void adp_lights_init(void) {
   ledc_timer_config_t t = {.speed_mode = LEDC_LOW_SPEED_MODE, .duty_resolution = LEDC_TIMER_8_BIT,
-                           .timer_num = LEDC_TIMER_2, .freq_hz = 5000, .clk_cfg = LEDC_AUTO_CLK};
-  ledc_timer_config(&t);
+                           .timer_num = LEDC_TIMER_2, .freq_hz = 5000, .clk_cfg = LEDC_USE_APB_CLK};
+  // APB, as the camera's clock timer: on the S3 every LEDC timer must share one clock source, or this one fails
+  esp_err_t e = ledc_timer_config(&t);
+  if (e) ESP_LOGW("lights", "LED timer did not start: %s", esp_err_to_name(e));
   channel(CAMERA, CONFIG_ADP_LIGHT_CAMERA_GPIO);
   channel(RECORDING, CONFIG_ADP_LIGHT_RECORDING_GPIO);
 #if CONFIG_ADP_LIGHT_RING
@@ -86,6 +92,12 @@ void adp_lights_init(void) {
   if (led_strip_new_rmt_device(&sc, &rc, &ring) != ESP_OK) return;  // no ring: the two LEDs still work
 #else
   channel(STATUS, CONFIG_ADP_LIGHT_RING_GPIO);
+#endif
+  // Power-on check: each LED full for one second (camera, recording, status), so the wiring shows at every start
+  int pins[] = {CAMERA, RECORDING};
+  for (int i = 0; i < 2; i++) { set(pins[i], 255); vTaskDelay(pdMS_TO_TICKS(1000)); set(pins[i], 0); }
+#if !CONFIG_ADP_LIGHT_RING
+  set(STATUS, 255); vTaskDelay(pdMS_TO_TICKS(1000)); set(STATUS, 0);
 #endif
   esp_timer_create_args_t a = {.callback = step, .name = "status-lights"};
   esp_timer_handle_t tick;
