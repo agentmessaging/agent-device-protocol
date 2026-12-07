@@ -6,8 +6,11 @@ A small ESP32 board as an agent device. It opens the [outbound connection](../..
 - `display.text`, only when you turn it on and your board port shows the text (see below).
 - `camera.snapshot`, on a Seeed XIAO ESP32-S3 Sense with the camera option on and the encrypted connection (see below).
 - `speaker.play`, through a MAX98357A amplifier, and a talk button that sends what a person says as an `audio` event (see below). Encrypted connection only.
+- `display.expression` (S007), `display.image` and `display.video` (S010), each only when the build has a face that draws it (the toy's eyes board).
+- `network.add`, `network.remove` and `network.list` (S005), on a board built with Wi-Fi networks (see below).
+- The `activity` event (the agent's status), on a board with status lights or a light ring.
 
-Nothing else is advertised: no activity events, typed input or locally approved transfers.
+Each option above is advertised only when it is built in and turned on. Nothing else is advertised: no typed input or locally approved transfers.
 
 Status: the protocol core (`main/adp.c`) is tested on a computer against the SDK (`tests/esp32-client.test.mjs`), and the talk button's end-of-speech logic (`main/vad.c`) on synthetic audio (`tests/esp32-vad.test.mjs`). On a Seeed XIAO ESP32-S3 Sense with a MAX98357A, against an SDK hub at a home network address: the encrypted connection, discovery, health, snapshots, talk (speech-to-text of the clip matched the spoken sentence), and speaker playback that people can understand.
 
