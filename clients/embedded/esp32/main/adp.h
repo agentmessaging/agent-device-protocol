@@ -81,6 +81,10 @@ typedef struct {
   // S011: the serial number, sent only while the owner's local grant shares it
   const char *serial;
   bool share_serial;
+  // v1 activity events: the assigned agent's state ("working", "waiting", "idle", "unknown"), pushed by the controller
+  // about every 3 s. Advertised as events:["activity"] and accepted only when set; called in the order the
+  // challenges were issued (a superseded event gets 409).
+  void (*on_activity)(const char *state, void *user);
   void *user;
   // S003: connect through /v1/secure and refuse anything that is not encrypted
   bool secure;
@@ -90,7 +94,9 @@ typedef struct {
   struct {
     char value[ADP_HEX];
     int64_t until;
+    uint32_t order;  // issue order, for activity events
   } challenges[ADP_CHALLENGES];
+  uint32_t challenge_order, activity_order;
   // S003 session: 0 waiting for secure.hello, 1 encrypted
   int sec_state;
   unsigned char sec_tx[32], sec_rx[32];  // device-to-controller and controller-to-device keys

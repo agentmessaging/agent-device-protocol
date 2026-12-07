@@ -3,7 +3,8 @@
 //   adp_host seal SEED_HEX < body              print the signed packet for these exact body bytes
 //   adp_host bridge SEED_HEX OWNER_KEY AGENT [display] [camera] [secure]
 //       one WebSocket text frame per line on stdin and stdout; display.text goes to stderr; camera answers
-//       camera.snapshot with a fixed 300 KiB JPEG-shaped image. With secure
+//       camera.snapshot with a fixed 300 KiB JPEG-shaped image; activity takes v1 activity events (stderr
+//       "ACTIVITY <state>"). With secure
 //       (S003), each line is "T <text>" or "B <hex>" for a text or binary message.
 //       speaker answers speaker.play (stderr "PLAY <bytes>"); microphone grants the audio event:
 //       with secure, the line "A <bytes>" sends a WAV of that size as one (stdout "NOAUDIO" when it cannot).
@@ -18,6 +19,11 @@
 #include "../main/adp.h"
 #include "../main/nets.h"
 #include "sodium.h"
+
+static void activity(const char *state, void *user) {
+  (void)user;
+  fprintf(stderr, "ACTIVITY %s\n", state);
+}
 
 static int show(const char *text, void *user) {
   (void)user;
@@ -163,6 +169,7 @@ int main(int argc, char **argv) {
   for (int i = 5; i < argc; i++) {
     if (!strcmp(argv[i], "display")) adp.show_text = show;
     if (!strcmp(argv[i], "camera")) adp.snapshot = snapshot;
+    if (!strcmp(argv[i], "activity")) adp.on_activity = activity;
     if (!strcmp(argv[i], "styled")) adp.show_styled = styled, adp.text_styles = host_styles, adp.text_style_count = 3, adp.text_max = 200;
     if (!strcmp(argv[i], "expression")) adp.express = express, adp.icons = host_icons, adp.icon_count = 2;
     if (!strcmp(argv[i], "expression") || !strcmp(argv[i], "styled")) adp.animations = host_animations, adp.animation_count = 7;

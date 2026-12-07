@@ -59,6 +59,14 @@ static void run(const char *cmd) {
       adp_board_volume(atoi(cmd + 4));
       ESP_LOGI("debug", "Console: volume %d%%", atoi(cmd + 4));
 #endif
+#if CONFIG_ADP_LIGHTS && !CONFIG_ADP_LIGHT_RING
+    } else if (!strncmp(cmd, "led ", 4)) {
+      extern bool adp_lights_test(const char *name, int duty);  // board_lights.c
+      char name[12] = {0};
+      int duty = 255;
+      sscanf(cmd + 4, "%11s %d", name, &duty);
+      ESP_LOGI("debug", "Console: led %s %d: %s", name, duty, adp_lights_test(name, duty) ? "held 10 s" : "unknown LED");
+#endif
 #if CONFIG_ADP_SETUP_MODE
     } else if (!strcmp(cmd, "setup-code")) {
       ESP_LOGI("debug", "Console: new setup code");  // the code itself goes to the USB console only

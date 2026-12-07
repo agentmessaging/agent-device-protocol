@@ -20,6 +20,7 @@
 #include "nvs_flash.h"
 #include "sodium.h"
 #include "board_eyes.h"
+#include "board_lights.h"
 
 #if CONFIG_ADP_DISPLAY_TEXT
 // Supplied by your board port (see README). Returns 0 when the text is on the screen.
@@ -228,6 +229,7 @@ static bool session(adp_t *adp, const char *uri) {
 
 void app_main(void) {
   adp_eyes_init();  // first, so the eyes say "sleep" while the board starts
+  adp_lights_init();
   // A home address, a relay, or both (home first); a relay needs the encrypted connection
   bool home = private_url(CONFIG_ADP_CONTROLLER_URL), relay = relay_url(CONFIG_ADP_RELAY_URL);
   if ((*CONFIG_ADP_CONTROLLER_URL && !home) || (*CONFIG_ADP_RELAY_URL && (!relay || !CONFIG_ADP_SECURE)) ||
@@ -285,6 +287,9 @@ void app_main(void) {
 #endif
 #if CONFIG_ADP_DISPLAY_TEXT
   adp.show_text = adp_board_show_text;
+#endif
+#if CONFIG_ADP_LIGHTS
+  adp.on_activity = adp_lights_activity;  // the ring glows in the agent's status colour
 #endif
 #if CONFIG_ADP_EYES
   adp.express = adp_eyes_express;  // S007: the eyes board draws the expression
