@@ -27,6 +27,7 @@ A board inside a toy that travels with its person: no screen, no button, any net
 | [F012](F012-louder-speaker-usb-board.md) | P3 | Proposed | Louder, clean speech on a USB-powered board | Hardware changes | Internal record |
 | [F013](F013-expressive-eyes.md) | P2 | In progress | Eyes that show the conversation's emotions, decided by the agent (S007) | S007 acceptance; an eyes board fast enough | Internal record |
 | [F014](F014-device-identity.md) | P3 | Done | What a device is, and proof that it is genuine (S011) | S011 acceptance; F008 firmware | Internal record |
+| [F015](F015-faster-board-updates.md) | P3 | Proposed | Faster firmware updates for the toy boards: app-only, push, no cable for the eyes | none | Internal record |
 
 All implementation owners are currently unassigned. Start with B001; avatar packages can be designed while profiling is pending, but adding an animated renderer to the reported kiosk is gated on reliability evidence. The current task delivers documentation only. Each implementation gets its own branch and PR; split F004 into concrete per-platform items before implementation.
 
