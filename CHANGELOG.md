@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- SDK: a talk clip's speech to text starts as soon as the clip arrives, beside the controller's check that the device is still the agent's (a round trip to the device). Before, hearing waited for that check. The words still reach the agent only after the check passes; a clip whose check fails is heard and dropped.
 - Protocol (S005 decision): `network.list` also returns `setupCode`, the code of the device's Bluetooth setup mode, so the owner's app can set up Wi-Fi with no label on the device. ESP32 client: returns it (made on first request).
 - `adp-device.sh`: `--agent <id>` works after the command too (`adp-device.sh list --agent <id>`). It was ignored there, so the command acted as the agent in `AIM_AGENT_ID`, or failed with "Unknown option".
 - ESP32 client: `ADP_CAMERA_FLIP` turns the picture 180 degrees in the sensor, for a board mounted upside down (Bruce's toy). Tested: the snapshot through the agent's controller is upright.
