@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "adp.h"
+#include "esp_app_desc.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -18,6 +19,8 @@
 #include "freertos/queue.h"
 #include "nvs_flash.h"
 #include "sodium.h"
+#include "board_eyes.h"
+#include "board_lights.h"
 
 #if CONFIG_ADP_DISPLAY_TEXT
 // Supplied by your board port (see README). Returns 0 when the text is on the screen.
@@ -194,7 +197,10 @@ static bool session(adp_t *adp, const char *uri) {
         esp_websocket_client_send_text(client, (const char *)out, out_len, wait);
       free(out);
       if (rc) break;
-      if (was < 2 && adp->state == 2) ESP_LOGI(TAG, "Connected to the controller for %s", adp->agent);
+      if (was < 2 && adp->state == 2) {
+        ESP_LOGI(TAG, "Connected to the controller for %s", adp->agent);
+        adp_eyes_connected(true);
+      }
     }
 #if CONFIG_ADP_MICROPHONE
     unsigned char *wav, *out;
@@ -212,6 +218,7 @@ static bool session(adp_t *adp, const char *uri) {
     uint32_t seen = last_rx;  // read before the clock, so a newer frame can't make the difference wrap
     if ((uint32_t)now_ms() - seen > 35000) break;  // controller went silent
   }
+  adp_eyes_connected(false);
   esp_websocket_client_destroy(client);
   frame_t f;
   while (xQueueReceive(frames, &f, 0) == pdTRUE) free(f.data);
@@ -221,6 +228,8 @@ static bool session(adp_t *adp, const char *uri) {
 }
 
 void app_main(void) {
+  adp_eyes_init();  // first, so the eyes say "sleep" while the board starts
+  adp_lights_init();
   // A home address, a relay, or both (home first); a relay needs the encrypted connection
   bool home = private_url(CONFIG_ADP_CONTROLLER_URL), relay = relay_url(CONFIG_ADP_RELAY_URL);
   if ((*CONFIG_ADP_CONTROLLER_URL && !home) || (*CONFIG_ADP_RELAY_URL && (!relay || !CONFIG_ADP_SECURE)) ||
@@ -248,6 +257,24 @@ void app_main(void) {
   }
   sodium_memzero(sk, sizeof sk);
   strlcpy(device_public_key, adp.key, sizeof device_public_key);
+  // S011: what the board is, the maker's proof that it is genuine, and the serial when the owner shares it
+  if (*CONFIG_ADP_ABOUT_MAKER && *CONFIG_ADP_ABOUT_MODEL) {
+    adp.about_maker = CONFIG_ADP_ABOUT_MAKER, adp.about_model = CONFIG_ADP_ABOUT_MODEL;
+    if (*CONFIG_ADP_ABOUT_HARDWARE) adp.about_hardware = CONFIG_ADP_ABOUT_HARDWARE;
+    adp.about_firmware = esp_app_get_description()->version;
+  }
+  static unsigned char batch_sk[64];
+  unsigned char batch_seed[32], batch_pk[32];
+  size_t seed_len = 0;
+  if (*CONFIG_ADP_BATCH_STATEMENT && !sodium_hex2bin(batch_seed, 32, CONFIG_ADP_BATCH_SEED, strlen(CONFIG_ADP_BATCH_SEED), NULL, &seed_len, NULL) && seed_len == 32) {
+    crypto_sign_seed_keypair(batch_pk, batch_sk, batch_seed);
+    adp.batch_sk = batch_sk, adp.batch_statement = CONFIG_ADP_BATCH_STATEMENT;
+  }
+  sodium_memzero(batch_seed, sizeof batch_seed);
+  if (*CONFIG_ADP_SERIAL) adp.serial = CONFIG_ADP_SERIAL;
+#ifdef CONFIG_ADP_SHARE_SERIAL
+  adp.share_serial = true;
+#endif
 #if CONFIG_ADP_SECURE
   adp.secure = true;
 #else
@@ -261,6 +288,17 @@ void app_main(void) {
 #if CONFIG_ADP_DISPLAY_TEXT
   adp.show_text = adp_board_show_text;
 #endif
+#if CONFIG_ADP_LIGHTS
+  adp.on_activity = adp_lights_activity;  // the ring glows in the agent's status colour
+#endif
+#if CONFIG_ADP_EYES
+  adp.express = adp_eyes_express;  // S007: the eyes board draws the expression
+  adp.icons = adp_eyes_icons, adp.icon_count = adp_eyes_icon_count;
+  adp.show_styled = adp_eyes_text;  // S008: the eyes are a screen for a moment
+  adp.text_styles = adp_eyes_text_styles, adp.text_style_count = 3, adp.text_max = 200;
+  adp.animations = adp_eyes_animations, adp.animation_count = 7;  // S009
+  adp.show_picture = adp_eyes_picture, adp.play_video = adp_eyes_video;  // S010
+#endif
 #if CONFIG_ADP_CAMERA
   if (!adp.secure)
     ESP_LOGW(TAG, "camera.snapshot needs the encrypted connection: not offered");
@@ -270,6 +308,8 @@ void app_main(void) {
   ESP_LOGI(TAG, "Device public key (safe to share): %s", adp.key);
 #if CONFIG_ADP_DOCTOR
   extern void adp_board_debug_start(void);  // board_debug.c
+  extern void adp_board_netlog_start(void);
+  adp_board_netlog_start();  // the self-check's results reach the log host too (a board on a charger has no USB log)
   adp_board_doctor(wifi, CONFIG_ADP_CONTROLLER_URL);
   adp_board_debug_start();
 #endif

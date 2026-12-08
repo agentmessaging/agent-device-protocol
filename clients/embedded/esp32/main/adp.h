@@ -9,10 +9,16 @@
 #define ADP_KEY 44            // unpadded base64url of a 32-byte Ed25519 public key, plus NUL
 #define ADP_CHALLENGES 8      // outstanding request challenges; the spec allows up to 512
 #ifndef ADP_MAX_FRAME
+// S007: the expression names, in the protocol's order, and where the eyes may look
+extern const char *const adp_expressions[16];
+extern const char *const adp_looks[5];
 #define ADP_MAX_FRAME 16384   // largest frame received; display.text needs about 6 KiB, speaker.play about 1 MiB
 #endif
 #define ADP_MAX_SNAPSHOT (1024 * 1024)  // largest JPEG sent (S003): fits the profile's 2,200,000-byte message
 #define ADP_MAX_PLAY (384 * 1024)       // speaker.play WAV (capabilities.md)
+#define ADP_MAX_PICTURE (256 * 1024)    // display.image (capabilities.md)
+#define ADP_MAX_VIDEO (1024 * 1024)     // display.video, S010
+#define ADP_MAX_VIDEO_FRAMES 900
 #define ADP_MAX_AUDIO (640 * 1024)      // audio event WAV: 20 s of 16 kHz mono (reverse.md)
 #define ADP_NETWORKS 8                  // Wi-Fi networks a board keeps (S005)
 
@@ -27,9 +33,31 @@ typedef struct {
   const char *platform;
   // display.text, advertised only when set. Returns 0 when shown.
   int (*show_text)(const char *text, void *user);
+  // S008 display.text with styles, in place of show_text when set: the styles it draws (text_styles), its own text
+  // bound in bytes (text_max, at most 4096) and durationMs. style is "fit" and duration_ms 4000 when not given.
+  int (*show_styled)(const char *text, const char *style, int duration_ms, const char *animation, void *user);
+  const char *const *text_styles;
+  int text_style_count, text_max;
+  // S009: the animations the face draws, advertised on display.expression and styled display.text; none when 0
+  const char *const *animations;
+  int animation_count;
+  // S007 display.expression, advertised only when set, with every name in adp_expressions: the owner's grant.
+  // intensity 0..1, duration_ms 0..600000 (0 holds it), look and icon "" when not given. Returns 0 when shown.
+  // animation "" when not given (S009)
+  int (*express)(const char *name, float intensity, int duration_ms, const char *look, const char *icon,
+                 const char *animation, void *user);
+  // S007 icons: the emoji (UTF-8) the face can become, advertised as the enum of icon; none when icon_count is 0
+  const char *const *icons;
+  int icon_count;
   // camera.snapshot, advertised only when set: the owner's camera grant and a working capture sign.
   // Shows the sign, takes one JPEG (*jpeg malloc'd, at most ADP_MAX_SNAPSHOT bytes) and returns 0.
   int (*snapshot)(unsigned char **jpeg, size_t *len, void *user);
+  // S010 display.image on a face, advertised only when set: one JPEG (FFD8..FFD9 checked, at most 256 KiB), shown
+  // for duration_ms (0 holds it) with the animation ("" when not given). Returns 0 when shown.
+  int (*show_picture)(const unsigned char *jpeg, size_t len, int duration_ms, const char *animation, void *user);
+  // S010 display.video, advertised only when set: an MJPEG clip, checked picture by picture (adp_mjpeg_next). The
+  // board owns clip and frees it. Returns 0 when the clip starts.
+  int (*play_video)(unsigned char *clip, size_t len, int fps, bool loop, void *user);
   // speaker.play, advertised only when set: the owner's speaker grant. Plays one WAV (RIFF/WAVE checked,
   // at most ADP_MAX_PLAY bytes) to the end and returns 0, with *played false when it played nothing
   // because a person is talking at the device.
@@ -45,6 +73,19 @@ typedef struct {
   // which only the owner's controller may read (S005). Returns how many networks, or -1.
   int (*net_list)(char names[][33], char current[33], char setup[16], void *user);
   const char *wake_phrase;  // set while the owner's listen grant is on (S004); needs microphone
+  // S011: what the device is (maker and model needed, the rest optional); sent when maker and model are set
+  const char *about_maker, *about_model, *about_hardware, *about_firmware;
+  // S011: the batch key (libsodium secret key) and the maker's signed statement for it ({"body":..,"signature":..});
+  // with both, every registration carries genuine.proof, bound to this device, controller and challenge
+  const unsigned char *batch_sk;
+  const char *batch_statement;
+  // S011: the serial number, sent only while the owner's local grant shares it
+  const char *serial;
+  bool share_serial;
+  // v1 activity events: the assigned agent's state ("working", "waiting", "idle", "unknown"), pushed by the controller
+  // about every 3 s. Advertised as events:["activity"] and accepted only when set; called in the order the
+  // challenges were issued (a superseded event gets 409).
+  void (*on_activity)(const char *state, void *user);
   void *user;
   // S003: connect through /v1/secure and refuse anything that is not encrypted
   bool secure;
@@ -54,7 +95,9 @@ typedef struct {
   struct {
     char value[ADP_HEX];
     int64_t until;
+    uint32_t order;  // issue order, for activity events
   } challenges[ADP_CHALLENGES];
+  uint32_t challenge_order, activity_order;
   // S003 session: 0 waiting for secure.hello, 1 encrypted
   int sec_state;
   unsigned char sec_tx[32], sec_rx[32];  // device-to-controller and controller-to-device keys
@@ -93,3 +136,7 @@ void adp_secure_keys(const unsigned char shared[32], const unsigned char *hello,
                      unsigned char device_to_controller[32]);
 // Encrypts one message with the next sending counter: ciphertext then 16-byte tag, malloc'd.
 int adp_secure_seal(adp_t *adp, const unsigned char *in, size_t len, unsigned char **out, size_t *out_len);
+
+// S010: the end of the JPEG picture that starts at clip[at] (FFD8), or 0 when there is none. An FFD9 inside a marker
+// segment (a thumbnail) does not end it, as videoBytes() in packages/sdk/capabilities.mjs reads it.
+size_t adp_mjpeg_next(const unsigned char *clip, size_t len, size_t at);

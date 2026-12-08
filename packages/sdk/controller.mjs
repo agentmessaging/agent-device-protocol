@@ -1,8 +1,14 @@
 import { call, exchange, agentAddress, publicKey, nonce } from "./index.mjs";
 import { streamMedia } from "./media.mjs";
+import { checkAbout, checkSerial, verifyGenuine } from "./identity.mjs";
 import { endpoint } from "./controller-state.mjs";
 import {
   builtinCapabilities,
+  checkExpression,
+  checkText,
+  checkAnimation,
+  checkImage,
+  videoBytes,
   validateSchema,
   validateArguments,
   imageBytes,
@@ -34,8 +40,11 @@ export class Controller {
     onEvent = () => {},
     onStateChange = () => {},
     transport = { call, exchange, streamMedia },
+    // S011: the makers this operator trusts ({ name, key }) and the batch keys they revoked
+    makers = [],
+    revoked = [],
   } = {}) {
-    Object.assign(this, { onEvent, onStateChange, transport });
+    Object.assign(this, { onEvent, onStateChange, transport, makers, revoked });
     this.proposals = new Map();
     this.agents = new Map();
     this.pendingEvents = new Map();
@@ -214,6 +223,17 @@ export class Controller {
         definitions: registration.capabilityDefinitions ?? {},
         streams: registration.streams ?? [],
         permissions: registration.permissions ?? {},
+        // S011: what it says it is, whether a trusted maker vouches for it, and the serial its owner chose to share
+        about: checkAbout(registration.about),
+        genuine: verifyGenuine(registration.genuine, {
+          deviceKey: key,
+          controllerKey: a.identity.key,
+          challenge: registration.challenge,
+          about: checkAbout(registration.about),
+          makers: this.makers,
+          revoked: this.revoked,
+        }),
+        serial: checkSerial(registration.serial),
         state: "online",
         failures: 0,
         lastSeen: Date.now(),
@@ -281,8 +301,14 @@ export class Controller {
     if (!definition) throw new Error("Unknown capability");
     if (!builtinCapabilities[capability]) validateSchema(definition.args);
     validateArguments(definition.args, args);
-    if (capability === "display.image") imageBytes(args);
+    if (capability === "display.image") imageBytes(args), checkImage(d.definitions?.[capability], args);
+    if (capability === "display.video") videoBytes(args);
     if (capability === "speaker.play") audioBytes(args);
+    if (capability === "display.expression")
+      checkExpression(d.definitions?.[capability], args);
+    if (capability === "display.text") checkText(d.definitions?.[capability], args);
+    if (["display.text", "display.expression", "display.image"].includes(capability))
+      checkAnimation(d.definitions?.[capability], args);
     const guard =
       definition.activation === "any" ? null : this.guard(a, d, signal);
     try {

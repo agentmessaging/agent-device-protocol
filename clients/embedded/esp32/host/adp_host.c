@@ -3,7 +3,8 @@
 //   adp_host seal SEED_HEX < body              print the signed packet for these exact body bytes
 //   adp_host bridge SEED_HEX OWNER_KEY AGENT [display] [camera] [secure]
 //       one WebSocket text frame per line on stdin and stdout; display.text goes to stderr; camera answers
-//       camera.snapshot with a fixed 300 KiB JPEG-shaped image. With secure
+//       camera.snapshot with a fixed 300 KiB JPEG-shaped image; activity takes v1 activity events (stderr
+//       "ACTIVITY <state>"). With secure
 //       (S003), each line is "T <text>" or "B <hex>" for a text or binary message.
 //       speaker answers speaker.play (stderr "PLAY <bytes>"); microphone grants the audio event:
 //       with secure, the line "A <bytes>" sends a WAV of that size as one (stdout "NOAUDIO" when it cannot).
@@ -18,6 +19,11 @@
 #include "../main/adp.h"
 #include "../main/nets.h"
 #include "sodium.h"
+
+static void activity(const char *state, void *user) {
+  (void)user;
+  fprintf(stderr, "ACTIVITY %s\n", state);
+}
 
 static int show(const char *text, void *user) {
   (void)user;
@@ -72,6 +78,37 @@ static int64_t now_ms(void) {
   struct timeval tv;
   gettimeofday(&tv, NULL);
   return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+}
+
+static const char *const host_icons[] = {"\xf0\x9f\x8d\x95", "\xe2\x9d\xa4\xef\xb8\x8f"};  // 🍕 ❤️
+
+static const char *const host_animations[] = {"none", "pulse", "bounce", "fade", "shake", "float", "rise"};
+
+static int express(const char *name, float intensity, int duration_ms, const char *look, const char *icon,
+                   const char *animation, void *user) {
+  fprintf(stderr, "EXPR %s %d %d %s %s %s\n", name, (int)(intensity * 100 + 0.5f), duration_ms, *look ? look : "-",
+          *icon ? icon : "-", *animation ? animation : "-");
+  return 0;
+}
+
+static const char *const host_styles[] = {"fit", "ticker", "number"};
+
+static int styled(const char *text, const char *style, int duration_ms, const char *animation, void *user) {
+  fprintf(stderr, "TEXT %s %d %s %s\n", style, duration_ms, *animation ? animation : "-", text);
+  return 0;
+}
+
+static int picture(const unsigned char *jpeg, size_t len, int duration_ms, const char *animation, void *user) {
+  fprintf(stderr, "JPEG %d %s %zu\n", duration_ms, *animation ? animation : "-", len);
+  return 0;
+}
+
+static int video(unsigned char *clip, size_t len, int fps, bool loop, void *user) {
+  int n = 0;
+  for (size_t at = 0; at < len; n++) at = adp_mjpeg_next(clip, len, at);
+  fprintf(stderr, "VIDEO %d %s %d pictures\n", fps, loop ? "loop" : "once", n);
+  free(clip);
+  return 0;
 }
 
 int main(int argc, char **argv) {
@@ -133,10 +170,24 @@ int main(int argc, char **argv) {
   for (int i = 5; i < argc; i++) {
     if (!strcmp(argv[i], "display")) adp.show_text = show;
     if (!strcmp(argv[i], "camera")) adp.snapshot = snapshot;
+    if (!strcmp(argv[i], "activity")) adp.on_activity = activity;
+    if (!strcmp(argv[i], "styled")) adp.show_styled = styled, adp.text_styles = host_styles, adp.text_style_count = 3, adp.text_max = 200;
+    if (!strcmp(argv[i], "expression")) adp.express = express, adp.icons = host_icons, adp.icon_count = 2;
+    if (!strcmp(argv[i], "expression") || !strcmp(argv[i], "styled")) adp.animations = host_animations, adp.animation_count = 7;
     if (!strcmp(argv[i], "secure")) adp.secure = true;
     if (!strcmp(argv[i], "speaker")) adp.play = play;
+    if (!strcmp(argv[i], "picture")) adp.show_picture = picture, adp.play_video = video, adp.animations = host_animations, adp.animation_count = 7;
     if (!strcmp(argv[i], "microphone")) adp.microphone = true;
     if (!strcmp(argv[i], "listen")) adp.wake_phrase = "hey bruce";
+    // S011: what it is; a batch key (hex seed) with the maker's statement from ADP_BATCH_STATEMENT; a shared serial
+    if (!strcmp(argv[i], "about")) adp.about_maker = "Acme", adp.about_model = "Bear 1", adp.about_hardware = "rev B", adp.about_firmware = "1.2.0";
+    if (!strncmp(argv[i], "batch=", 6)) {
+      static unsigned char batch_sk[64], batch_pk[32], seed[32];
+      if (sodium_hex2bin(seed, 32, argv[i] + 6, 64, NULL, NULL, NULL)) return 2;
+      crypto_sign_seed_keypair(batch_pk, batch_sk, seed);
+      adp.batch_sk = batch_sk, adp.batch_statement = getenv("ADP_BATCH_STATEMENT");
+    }
+    if (!strcmp(argv[i], "serial")) adp.serial = "SN-0001", adp.share_serial = true;
     if (!strcmp(argv[i], "network")) {
       adp.net_add = net_add;
       adp.net_remove = net_remove;

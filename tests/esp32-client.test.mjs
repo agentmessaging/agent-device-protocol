@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import WebSocket from "ws";
-import { identity, call, exchange, seal, open } from "../packages/sdk/index.mjs";
+import { identity, call, exchange, publishActivity, seal, open, makerBatch, verifyGenuine, checkAbout } from "../packages/sdk/index.mjs";
 import { ReverseHub } from "../packages/sdk/reverse.mjs";
 import { secureHello, secureFinish } from "../packages/sdk/secure.mjs";
 import { validateSchema, builtinCapabilities } from "../packages/sdk/capabilities.mjs";
@@ -45,14 +45,14 @@ test("the C core signs byte for byte like the SDK", { skip }, () => {
   assert.deepEqual(open(packet, key), body);
 });
 
-async function connect(t, { agent = AGENT, pinned = AGENT, display = true, camera = false, secure = false, isHome, speaker = false, microphone = false, listen = false, network = false, onAudio } = {}) {
+async function connect(t, { agent = AGENT, pinned = AGENT, display = true, camera = false, secure = false, isHome, speaker = false, microphone = false, listen = false, network = false, expression = false, styled = false, picture = false, onAudio, extra = [], env = {} } = {}) {
   const owner = identity();
   const deviceKey = run(["key", SEED]);
   const hub = new ReverseHub({ identity: owner, getDevices: () => ({ [deviceKey]: { agent: pinned } }), ...(isHome ? { isHome } : {}), ...(onAudio ? { onAudio } : {}) });
   hub.server.listen(0, "127.0.0.1");
   await once(hub.server, "listening");
   const origin = "http://127.0.0.1:" + hub.server.address().port;
-  const child = spawn(bin, ["bridge", SEED, owner.key, agent, ...(display ? ["display"] : []), ...(camera ? ["camera"] : []), ...(secure ? ["secure"] : []), ...(speaker ? ["speaker"] : []), ...(microphone ? ["microphone"] : []), ...(listen ? ["listen"] : []), ...(network ? ["network"] : [])]);
+  const child = spawn(bin, ["bridge", SEED, owner.key, agent, ...(display ? ["display"] : []), ...(camera ? ["camera"] : []), ...(secure ? ["secure"] : []), ...(speaker ? ["speaker"] : []), ...(microphone ? ["microphone"] : []), ...(listen ? ["listen"] : []), ...(network ? ["network"] : []), ...(expression ? ["expression"] : []), ...(styled ? ["styled"] : []), ...(picture ? ["picture"] : []), ...extra], { env: { ...process.env, ...env } });
   const shown = [], refused = [];
   createInterface({ input: child.stderr }).on("line", (l) => shown.push(l));
   // Stands in for the ESP32's Wi-Fi and WebSocket: one frame per line each way ("T text" or "B hex" when secure)
@@ -95,6 +95,25 @@ test("the C core connects to the SDK hub and answers discovery, health and text"
   assert.equal((await invoke("display.text", { text: "x".repeat(4097) })).error, "invalid_arguments");
   assert.equal((await invoke("device.health", { extra: 1 })).error, "invalid_arguments");
   assert.equal((await invoke("camera.snapshot")).error, "denied");
+});
+
+test("the C core takes the agent's activity events in order and checks them, only when the board shows them", { skip }, async (t) => {
+  const s = await connect(t, { extra: ["activity"] });
+  await once(s.hub, "connected");
+  assert.deepEqual((await call(s.endpoint, s.owner, s.deviceKey)).events, ["activity"]);
+  const send = (state, agent = AGENT, extra = {}) =>
+    exchange(s.endpoint, s.owner, s.deviceKey, { type: "activity", assignedAgent: agent, state, ...extra }, "activity.ack");
+  assert.equal((await publishActivity(s.endpoint, s.owner, s.deviceKey, AGENT, "working", fetch, true, "Bruce")).type, "activity.ack");
+  await send("waiting");
+  await send("idle", AGENT, { label: "Bruce", hearing: "this house" });
+  for (const [state, agent, extra] of [["sleeping"], ["working", "other@acme.aimaestro.local"], ["working", AGENT, { label: "" }], ["working", AGENT, { color: "red" }], ["working", AGENT, { active: "yes" }]])
+    await assert.rejects(send(state, agent, extra));
+  assert.deepEqual(s.shown.filter((l) => l.startsWith("ACTIVITY")), ["ACTIVITY working", "ACTIVITY waiting", "ACTIVITY idle"]);
+
+  const plain = await connect(t);
+  await once(plain.hub, "connected");
+  assert.equal((await call(plain.endpoint, plain.owner, plain.deviceKey)).events, undefined);
+  await assert.rejects(publishActivity(plain.endpoint, plain.owner, plain.deviceKey, AGENT, "working"));
 });
 
 test("the C core offers no display unless the board has one", { skip }, async (t) => {
@@ -241,6 +260,74 @@ test("the C core plays speaker.play through /v1/secure and checks the WAV", { sk
   assert.equal((await play({ mime: "audio/wav", data: wav(1000), volume: 1 })).error, "invalid_arguments");
   assert.equal((await play({ mime: "audio/wav", data: wav(1000) + "\n" })).error, "invalid_arguments");
   assert.equal(s.shown.length, 1);
+});
+
+test("the C core offers display.expression with every name and passes it on (S007)", { skip }, async (t) => {
+  const s = await connect(t, { secure: true, expression: true, isHome: () => true });
+  await once(s.hub, "connected");
+  const reg = await call(s.endpoint, s.owner, s.deviceKey);
+  assert.ok(reg.capabilities.includes("display.expression"));
+  const { icon, ...rest } = reg.capabilityDefinitions["display.expression"].args.properties;
+  assert.deepEqual(icon, { type: "string", maxLength: 32, enum: ["🍕", "❤️"] });
+  assert.deepEqual({ ...reg.capabilityDefinitions["display.expression"], args: { ...reg.capabilityDefinitions["display.expression"].args, properties: { ...rest, icon: { type: "string", maxLength: 32 } } } },
+    builtinCapabilities["display.expression"]);  // S009: the animation list is the protocol's whole list
+  assert.equal(reg.permissions["display.expression"], true);
+  const express = (args) => exchange(s.endpoint, s.owner, s.deviceKey, { type: "invoke", capability: "display.expression", args }, "result");
+  assert.deepEqual((await express({ expression: "love", durationMs: 3000 })).value, { shown: true });
+  assert.deepEqual((await express({ expression: "wink", intensity: 0.5, durationMs: 0, look: "left" })).value, { shown: true });
+  assert.deepEqual((await express({ expression: "excited", icon: "🍕" })).value, { shown: true });
+  assert.deepEqual((await express({ expression: "love", icon: "❤️", animation: "pulse" })).value, { shown: true });
+  for (const bad of [{}, { expression: "furious" }, { expression: "happy", intensity: 2 }, { expression: "happy", durationMs: 1.5 },
+    { expression: "happy", look: "behind" }, { expression: "happy", picture: "x" }, { expression: "happy", icon: "🍔" }, { expression: "happy", icon: 1 }, { expression: "happy", animation: "spin" }])
+    assert.equal((await express(bad)).error, "invalid_arguments", JSON.stringify(bad));
+  assert.deepEqual(s.shown, ["EXPR love 100 3000 - - -", "EXPR wink 50 0 left - -", "EXPR excited 100 4000 - 🍕 -", "EXPR love 100 4000 - ❤️ pulse"]);
+});
+
+test("the C core offers display.text styles and its own bound, and passes the style on (S008)", { skip }, async (t) => {
+  const s = await connect(t, { secure: true, display: false, styled: true, isHome: () => true });
+  await once(s.hub, "connected");
+  const reg = await call(s.endpoint, s.owner, s.deviceKey);
+  const def = reg.capabilityDefinitions["display.text"];
+  assert.doesNotThrow(() => validateSchema(def.args));
+  assert.deepEqual(def.args.properties.style.enum, ["fit", "ticker", "number"]);
+  assert.equal(def.args.properties.text.maxLength, 200);
+  assert.deepEqual(def.args.required, ["text"]);
+  assert.deepEqual(def.args.properties.animation.enum, ["none", "pulse", "bounce", "fade", "shake", "float", "rise"]);
+  const show = (args) => exchange(s.endpoint, s.owner, s.deviceKey, { type: "invoke", capability: "display.text", args }, "result");
+  assert.deepEqual((await show({ text: "33%", style: "number", durationMs: 2000 })).value, { shown: true });
+  assert.deepEqual((await show({ text: "WHAT!!" })).value, { shown: true });
+  assert.deepEqual((await show({ text: "OMG", animation: "bounce" })).value, { shown: true });
+  for (const bad of [{ text: "x".repeat(201) }, { text: "hi", style: "marquee" }, { text: "hi", durationMs: -1 }, { text: "hi", font: "x" }, { text: "hi", animation: "spin" }])
+    assert.equal((await show(bad)).error, "invalid_arguments", JSON.stringify(bad));
+  assert.deepEqual(s.shown, ["TEXT number 2000 - 33%", "TEXT fit 4000 - WHAT!!", "TEXT fit 4000 bounce OMG"]);
+});
+
+test("the C core shows JPEG pictures for a while and plays MJPEG clips (S010)", { skip }, async (t) => {
+  const s = await connect(t, { secure: true, display: false, picture: true, isHome: () => true });
+  await once(s.hub, "connected");
+  const reg = await call(s.endpoint, s.owner, s.deviceKey);
+  const img = reg.capabilityDefinitions["display.image"], vid = reg.capabilityDefinitions["display.video"];
+  assert.deepEqual(img.args.properties.mime.enum, ["image/jpeg"]);  // a face that decodes JPEG only
+  assert.deepEqual(vid, builtinCapabilities["display.video"]);
+  assert.deepEqual(Object.keys(img.args.properties).sort(), Object.keys(builtinCapabilities["display.image"].args.properties).sort());
+  assert.equal(reg.permissions["display.video"], true);
+  // An APP0 segment hiding FFD9, then a scan; the same pictures as tests/pictures-video.test.mjs
+  const pic = (n) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x06, 0xff, 0xd9, n, 0, 0xff, 0xda, 0x00, 0x04, 1, 2, 0x12, 0xff, 0x00, n, 0xff, 0xd9]);
+  const b64 = (...p) => Buffer.concat(p).toString("base64");
+  const invoke = (capability, args) => exchange(s.endpoint, s.owner, s.deviceKey, { type: "invoke", capability, args }, "result");
+  assert.deepEqual((await invoke("display.image", { mime: "image/jpeg", data: b64(pic(1)) })).value, { shown: true });
+  assert.deepEqual((await invoke("display.image", { mime: "image/jpeg", data: b64(pic(2)), durationMs: 0, animation: "float" })).value, { shown: true });
+  assert.deepEqual((await invoke("display.video", { mime: "video/x-motion-jpeg", data: b64(pic(1), pic(2), pic(3)), fps: 12, loop: true })).value, { shown: true });
+  for (const [c, bad] of [
+    ["display.image", { mime: "image/png", data: b64(pic(1)) }],
+    ["display.image", { mime: "image/jpeg", data: Buffer.from("not a picture").toString("base64") }],
+    ["display.image", { mime: "image/jpeg", data: b64(pic(1)), animation: "spin" }],
+    ["display.video", { mime: "video/x-motion-jpeg", data: b64(pic(1), Buffer.from([1, 2])), fps: 12 }],
+    ["display.video", { mime: "video/x-motion-jpeg", data: b64(pic(1)), fps: 31 }],
+    ["display.video", { mime: "video/x-motion-jpeg", data: b64(pic(1)) }],
+  ])
+    assert.equal((await invoke(c, bad)).error, "invalid_arguments", JSON.stringify(bad));
+  assert.deepEqual(s.shown, ["JPEG 4000 - 22", "JPEG 0 float 22", "VIDEO 12 loop 3 pictures"]);
 });
 
 test("the C core stores Wi-Fi networks through /v1/secure and never answers with a password (S005)", { skip }, async (t) => {
@@ -399,4 +486,31 @@ test("the C core closes on a changed, replayed or plain message after the key ex
     const [code] = await d.exited;
     assert.notEqual(code, 0, attack);
   }
+});
+
+test("S011: the C core says what it is, proves it is genuine for this request, and shares the serial only when granted", { skip }, async (t) => {
+  const maker = identity();
+  const batchSeed = "11".repeat(32);
+  const batchKey = run(["key", batchSeed]);
+  const statement = makerBatch(maker.secret, { maker: "Acme", model: "Bear 1", batchKey, notAfter: new Date(Date.now() + 86400000).toISOString() });
+  const s = await connect(t, { extra: ["about", "batch=" + batchSeed, "serial"], env: { ADP_BATCH_STATEMENT: JSON.stringify(statement) } });
+  await once(s.hub, "connected");
+  const reg = await call(s.endpoint, s.owner, s.deviceKey);
+  assert.deepEqual(checkAbout(reg.about), { maker: "Acme", model: "Bear 1", hardware: "rev B", firmware: "1.2.0" });
+  assert.equal(reg.serial, "SN-0001");
+  const check = (r, challenge = r.challenge) => verifyGenuine(r.genuine, { deviceKey: s.deviceKey, controllerKey: s.owner.key, challenge, about: checkAbout(r.about), makers: [{ name: "Acme", key: maker.key }] });
+  assert.deepEqual(check(reg), { state: "genuine", maker: "Acme", model: "Bear 1" });
+  // A proof from one request does not pass for the next one
+  const next = await call(s.endpoint, s.owner, s.deviceKey);
+  assert.equal(check(reg, next.challenge).state, "not-verified");
+  assert.equal(check(next).state, "genuine");
+});
+
+test("S011: without them, the C core sends no about, genuine or serial", { skip }, async (t) => {
+  const s = await connect(t);
+  await once(s.hub, "connected");
+  const reg = await call(s.endpoint, s.owner, s.deviceKey);
+  assert.equal(reg.about, undefined);
+  assert.equal(reg.genuine, undefined);
+  assert.equal(reg.serial, undefined);
 });

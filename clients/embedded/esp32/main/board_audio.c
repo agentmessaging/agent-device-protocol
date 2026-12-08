@@ -26,6 +26,8 @@ void adp_sign_init(void);  // board_sign.c
 void adp_sign_hold(void);
 void adp_sign_release(int linger_ms);
 void adp_sign_listening(bool on);
+#include "board_eyes.h"
+#include "board_lights.h"
 bool adp_wake_init(void);  // wake.cc
 void adp_wake_reset(void);
 bool adp_wake_feed(const int16_t *s, int n);
@@ -83,6 +85,8 @@ static int record(int16_t *pcm, int nobody_ms, bool followup, const adp_vad_t *r
   stop_play = !fixed;  // the microphone must not pick up the agent (except in the debug speaker check)
   cancel_followup = false;
   adp_sign_hold();
+  adp_lights_recording(true);
+  adp_eyes_hearing(true, false);
   esp_err_t err = ESP_OK;
   size_t got;
   if (!mic_on) {
@@ -106,6 +110,7 @@ static int record(int16_t *pcm, int nobody_ms, bool followup, const adp_vad_t *r
     adp_vad_frame(&vad, pcm + n, nobody_ms);
   }
   if (pre_frames) adp_vad_restart(&vad);
+  vad.min_speech = followup ? ADP_VAD_MIN_ANSWER : 0;
   bool released = false;
   while (n < MAX_SAMPLES && (fixed ? n < fixed * (RATE / 1000) : end == ADP_VAD_GOING)) {
     if ((err = i2s_channel_read(mic, pcm + n, FRAME * 2, &got, 200)) || got != FRAME * 2) {
@@ -123,6 +128,8 @@ static int record(int16_t *pcm, int nobody_ms, bool followup, const adp_vad_t *r
   float floor_db = vad.quiet_db;
   if (!mic_on) i2s_channel_disable(mic);
   adp_sign_release(500);
+  adp_lights_recording(false);
+  adp_eyes_hearing(false, spoke && !fixed);
   ESP_LOGI(TAG, "Talk: %d ms heard, speech %s, room %.1f dBFS", n * 1000 / RATE, spoke ? "yes" : "no", floor_db);
   talking = false;
   if (!spoke) return 0;
@@ -301,6 +308,7 @@ int adp_board_play(const unsigned char *wav, size_t len, bool *played, void *use
     return -1;
   stop_play = false;
   playing = true;
+  adp_eyes_talking(true);
   bool stopped = false;
   ESP_LOGI(TAG, "speaker.play: %u Hz, %u ch, %.1f s", (unsigned)rate, channels, data_len / 2.0f / channels / rate);
   static int16_t out[512];  // 256 stereo frames
@@ -329,9 +337,24 @@ int adp_board_play(const unsigned char *wav, size_t len, bool *played, void *use
   i2s_channel_write(spk, silence, sizeof silence, &w, 100);
   i2s_channel_disable(spk);
   playing = false;
+  adp_eyes_talking(false);
   *played = !stopped;
   if (listening && !stopped) followup_at = esp_timer_get_time() + FOLLOWUP_DELAY_US;
   return 0;
+}
+
+// The debug console's "beep": one second of 1 kHz through the agent's own speech path, at the current volume
+void adp_board_beep(void) {
+  const int n = RATE;
+  unsigned char *w = malloc(44 + n * 2);
+  if (!w) return;
+  wav_header(w, n);
+  int16_t *s = (int16_t *)(w + 44);
+  for (int i = 0; i < n; i++) s[i] = (int16_t)(16000 * sinf(2 * (float)M_PI * 1000 * i / RATE));
+  bool played = false;
+  int rc = adp_board_play(w, 44 + n * 2, &played, NULL);
+  ESP_LOGI(TAG, "beep: %s", rc ? "the speaker output failed" : played ? "played" : "not played (busy)");
+  free(w);
 }
 
 int adp_board_audio_init(bool microphone, bool speaker) {

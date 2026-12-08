@@ -1,0 +1,13 @@
+# Seeed XIAO ESP32-C5. D6/D7 are UART0's pins: the console runs on USB Serial/JTAG so D7 is free for the link
+CONFIG_IDF_TARGET="esp32c5"
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_FREERTOS_HZ=1000
+# Powered through the main board's 5V, its Wi-Fi dips the supply. The brownout reset stays on: a dip then restarts
+# the board, which says so on its screens (POWER), instead of freezing without a word.
+CONFIG_ESP_BROWNOUT_DET=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160=y
+# PSRAM where the board has it (pictures and video); a board without it still starts
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_MEMTEST=n

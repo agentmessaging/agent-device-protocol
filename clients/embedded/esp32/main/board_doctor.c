@@ -1,3 +1,5 @@
+#include <fcntl.h>
+#include <errno.h>
 // Hardware doctor for the Seeed XIAO ESP32-S3 Sense: one pass over each part at boot, printed to the
 // USB console as "DOCTOR <part> PASS|FAIL|INFO <detail>". The microphone and camera run only while the
 // user LED is on (protocol/capabilities.md, visible capture). Nothing it records leaves the board.
@@ -28,6 +30,18 @@
 
 static int passed, failed;
 
+void adp_board_netlog_line(const char *line);  // board_debug.c: also to the log host, so a board on a charger reports
+
+static void out(const char *fmt, ...) {
+  char line[224];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(line, sizeof line, fmt, ap);
+  va_end(ap);
+  fputs(line, stdout);
+  adp_board_netlog_line(line);
+}
+
 static void report(const char *part, int ok, const char *fmt, ...) {
   char detail[160];
   va_list ap;
@@ -36,7 +50,7 @@ static void report(const char *part, int ok, const char *fmt, ...) {
   va_end(ap);
   if (ok > 0) passed++;
   if (ok == 0) failed++;
-  printf("DOCTOR %-10s %s %s\n", part, ok > 0 ? "PASS" : ok == 0 ? "FAIL" : "INFO", detail);
+  out("DOCTOR %-10s %s %s\n", part, ok > 0 ? "PASS" : ok == 0 ? "FAIL" : "INFO", detail);
 }
 
 void adp_sign_init(void);  // board_sign.c: the user LED, shared with the camera
@@ -76,8 +90,9 @@ static void play_tone(void *arg) {
   tone_job_t *job = arg;
   static int16_t buf[256];
   int total = RATE * job->ms / 1000;
+  // Quiet (1500, was 8000): the tone at every start scared people nearby (2026-12-05)
   for (int done = 0; done < total; done += 256) {
-    for (int i = 0; i < 256; i++) buf[i] = (int16_t)(8000 * sin(2 * M_PI * TONE_HZ * (done + i) / RATE));
+    for (int i = 0; i < 256; i++) buf[i] = (int16_t)(1500 * sin(2 * M_PI * TONE_HZ * (done + i) / RATE));
     size_t w;
     i2s_channel_write(job->tx, buf, sizeof buf, &w, 1000);
   }
@@ -180,9 +195,19 @@ static void network(EventGroupHandle_t wifi, const char *url) {
   int s = socket(AF_INET, SOCK_STREAM, 0);
   struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(port)};
   inet_pton(AF_INET, host, &to.sin_addr);
-  struct timeval tv = {.tv_sec = 3};
-  setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+  // Non-blocking with a 3 s wait: a plain connect to a host that is off blocks for about a minute,
+  // and the eyes and the rest of the start wait behind it
+  fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
   int rc = connect(s, (struct sockaddr *)&to, sizeof to);
+  if (rc && errno == EINPROGRESS) {
+    fd_set w;
+    FD_ZERO(&w);
+    FD_SET(s, &w);
+    struct timeval tv = {.tv_sec = 3};
+    int err = -1;
+    socklen_t l = sizeof err;
+    rc = select(s + 1, NULL, &w, NULL, &tv) == 1 && !getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &l) && !err ? 0 : -1;
+  }
   close(s);
   report("controller", rc == 0, "%s:%d %s", host, port, rc == 0 ? "accepts connections" : "does not answer (host off or address changed?)");
 }
@@ -190,7 +215,7 @@ static void network(EventGroupHandle_t wifi, const char *url) {
 void adp_board_doctor(EventGroupHandle_t wifi, const char *url) {
   adp_sign_init();
   while (esp_timer_get_time() < 4000000) vTaskDelay(pdMS_TO_TICKS(100));  // the camera probe's sign ends first
-  printf("DOCTOR start\n");
+  out("DOCTOR start\n");
 
   esp_chip_info_t chip;
   esp_chip_info(&chip);
@@ -203,7 +228,7 @@ void adp_board_doctor(EventGroupHandle_t wifi, const char *url) {
          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >> 10),
          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >> 10));
 
-  printf("DOCTOR led        WATCH three blinks now\n");
+  out("DOCTOR led        WATCH three blinks now\n");
   for (int i = 0; i < 3; i++) {
     led(true);
     vTaskDelay(pdMS_TO_TICKS(300));
@@ -226,5 +251,5 @@ void adp_board_doctor(EventGroupHandle_t wifi, const char *url) {
 #else
   report("camera", -1, "not built (ADP_CAMERA off)");
 #endif
-  printf("DOCTOR done: %d pass, %d fail\n", passed, failed);
+  out("DOCTOR done: %d pass, %d fail\n", passed, failed);
 }

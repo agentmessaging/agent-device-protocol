@@ -1,5 +1,58 @@
 menu "Agent Device Protocol"
 
+    config ADP_LIGHTS
+        bool "Status lights: recording and camera LEDs, and a status ring"
+        default n
+        help
+            Lights of the device's own, on wires: a recording LED (the microphone records for the agent) and a
+            camera LED (the camera captures), each from its pin through a 220-330 Ohm resistor to ground, and a
+            7-LED WS2812 ring that always glows in the agent's status colour, from the controller's activity
+            events. The capture sign on the board's own LED stays as it is.
+
+    config ADP_LIGHT_CAMERA_GPIO
+        int "Camera light pin"
+        depends on ADP_LIGHTS
+        default 9
+        help
+            On the XIAO ESP32-S3: D10 is GPIO9 (free when no SD card is used).
+
+    config ADP_LIGHT_RECORDING_GPIO
+        int "Recording light pin"
+        depends on ADP_LIGHTS
+        default 8
+        help
+            On the XIAO ESP32-S3: D9 is GPIO8.
+
+    config ADP_LIGHT_RING_GPIO
+        int "Status light pin (WS2812 DIN, or a plain LED)"
+        depends on ADP_LIGHTS
+        default 7
+        help
+            On the XIAO ESP32-S3: D8 is GPIO7.
+
+    config ADP_LIGHT_RING
+        bool "The status light is a WS2812 ring (off: one plain LED)"
+        depends on ADP_LIGHTS
+        default n
+        help
+            On: a 7-LED WS2812 ring, colour by status. Off: one plain LED (through a resistor to ground)
+            that shows the status by how it glows: slow breathing while working, a fast pulse when the
+            agent needs you, dim and steady when ready, a slow blink with no word from the controller.
+
+    config ADP_EYES
+        bool "Send the board's state to an eyes board (UART)"
+        default n
+        help
+            Sends one line ("EYES idle", "hear", "think", "talk", "sleep", "setup") when the
+            state changes and every 2 s, at 115200 baud, for clients/embedded/esp32-eyes.
+            On the XIAO ESP32-S3 the default pin is D6 (GPIO43), the console UART's pin:
+            set the console to USB Serial/JTAG.
+
+    config ADP_EYES_TX
+        int "Eyes link TX GPIO"
+        default 43
+        depends on ADP_EYES
+
     config ADP_WIFI_SSID
         string "Wi-Fi network name"
         default ""
@@ -100,6 +153,14 @@ menu "Agent Device Protocol"
         help
             A button to ground. GPIO0 is the BOOT button.
 
+    config ADP_CAMERA_FLIP
+        bool "Camera mounted upside down: turn the picture 180 degrees"
+        default n
+        depends on ADP_CAMERA
+        help
+            The sensor flips and mirrors the picture before it is encoded, so the agent sees it
+            the right way up. For a board mounted upside down, as in a toy.
+
     config ADP_LISTEN
         bool "Listen for a wake phrase (no button needed)"
         default n
@@ -190,5 +251,51 @@ menu "Agent Device Protocol"
         depends on ADP_DOCTOR
         help
             For example 10.0.0.79:5514. Empty: logs stay on the USB console.
+
+    config ADP_UPDATE_URL
+        string "Take firmware updates from (http://IPV4:PORT/file.bin), test boards only"
+        default ""
+        depends on ADP_DOCTOR
+        help
+            Every 30 s the board reads this file's header and installs it when it is a different build, then
+            restarts. Plain HTTP and no signature: only for a board on a bench, on a network you trust. Needs the
+            two-slot partition table (partitions-8mb-ota.csv) and CONFIG_ESP_HTTPS_OTA_ALLOW_HTTP. Empty: off.
+
+    config ADP_ABOUT_MAKER
+        string "Maker (S011 about)"
+        default ""
+        help
+            Who made the device, sent in every registration with the model. Empty: no about.
+
+    config ADP_ABOUT_MODEL
+        string "Model (S011 about)"
+        default ""
+
+    config ADP_ABOUT_HARDWARE
+        string "Hardware revision (S011 about)"
+        default ""
+
+    config ADP_BATCH_SEED
+        string "Batch key seed, hex (S011 genuine; TEST ONLY)"
+        default ""
+        help
+            64 hex characters: the seed of the maker's batch key. Here it is part of the firmware, which is only
+            for a test on a bench: a product keeps the batch key in encrypted flash or a secure element.
+
+    config ADP_BATCH_STATEMENT
+        string "Maker's signed batch statement (S011 genuine)"
+        default ""
+        help
+            The maker's signed packet {"body":...,"signature":...} for the batch key above.
+
+    config ADP_SERIAL
+        string "Serial number (S011)"
+        default ""
+
+    config ADP_SHARE_SERIAL
+        bool "The owner shares the serial number"
+        default n
+        help
+            The owner's local grant: the serial number goes in registrations only when this is on.
 
 endmenu

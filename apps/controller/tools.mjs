@@ -3,8 +3,17 @@ import {
   validateArguments,
   validateSchema,
   imageBytes,
+  checkExpression,
+  checkText,
+  checkAnimation,
+  checkImage,
+  videoBytes,
+  ANIMATIONS,
+  TEXT_STYLES,
+  EXPRESSIONS,
+  LOOKS,
 } from "../../packages/sdk/capabilities.mjs";
-import { call, exchange } from "@ai-maestro/device-sdk";
+import { call, exchange, checkAbout, checkSerial, verifyGenuine } from "@ai-maestro/device-sdk";
 import { streamMedia, wav } from "../../packages/sdk/media.mjs";
 import { config, state } from "./registry.mjs";
 import { self } from "../../packages/sdk/state.mjs";
@@ -20,18 +29,71 @@ export const toolDefinitions = [
   {
     name: "device_show_text",
     description:
-      "Show plain text on the active device with local display permission.",
-    inputSchema: schema({ device, text: { type: "string", maxLength: 4096 } }),
+      "Show plain text on the active device with local display permission. A device that lists styles (S008) also takes style: fit (short words both eyes show, such as WHAT!! or OMG), ticker (text running across, such as BREAKING NEWS) or number (digits such as 33% or 758), and durationMs, after which it goes back to its face, and animation (pulse, bounce, fade, shake, float, rise, or none to keep it still).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        device,
+        text: { type: "string", maxLength: 4096 },
+        style: { type: "string", enum: [...TEXT_STYLES] },
+        durationMs: { type: "integer", minimum: 0, maximum: 600000 },
+        animation: { type: "string", enum: [...ANIMATIONS] },
+      },
+      required: ["device", "text"],
+      additionalProperties: false,
+    },
   },
   {
     name: "device_show_image",
     description:
-      "Show a bounded JPEG or PNG on the active device with local display permission.",
-    inputSchema: schema({
-      device,
-      mime: { type: "string", enum: ["image/jpeg", "image/png"] },
-      data: { type: "string", maxLength: 349528 },
-    }),
+      "Show a bounded JPEG or PNG on the active device with local display permission. A face that lists them (S010) also takes durationMs, after which its eyes come back, and animation.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        device,
+        mime: { type: "string", enum: ["image/jpeg", "image/png"] },
+        data: { type: "string", maxLength: 349528 },
+        durationMs: { type: "integer", minimum: 0, maximum: 600000 },
+        animation: { type: "string", enum: [...ANIMATIONS] },
+      },
+      required: ["device", "mime", "data"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "device_play_video",
+    description:
+      "Play a short silent clip on the active device's face (S010): MJPEG, base64, at most 1 MiB, at fps pictures a second; loop repeats it until the next call.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        device,
+        data: { type: "string", maxLength: 1398104 },
+        fps: { type: "integer", minimum: 1, maximum: 30 },
+        loop: { type: "boolean" },
+      },
+      required: ["device", "data", "fps"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "device_express",
+    description:
+      "Show an expression on the active device's face, for the feeling of the conversation: for example happy when the person laughs, love when they say something kind, confused when you do not understand. The device lists the names it can show; it changes back to neutral after durationMs (0 keeps it). For strong emphasis, add icon: one emoji from the device's list (for example 🍕 or ✈️), which the eyes become for durationMs. animation (from the device's list) moves it: pulse, bounce, fade, shake, float or rise; none keeps it still; leave it out and the device chooses.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        device,
+        expression: { type: "string", enum: [...EXPRESSIONS] },
+        intensity: { type: "number", minimum: 0, maximum: 1 },
+        durationMs: { type: "integer", minimum: 0, maximum: 600000 },
+        look: { type: "string", enum: [...LOOKS] },
+        icon: { type: "string", maxLength: 32 },
+        animation: { type: "string", enum: [...ANIMATIONS] },
+      },
+      required: ["device", "expression"],
+      additionalProperties: false,
+    },
   },
   {
     name: "device_say",
@@ -166,6 +228,17 @@ export async function executeTool(
             capabilities: r.capabilities,
             streams: r.streams,
             capabilityDefinitions: r.capabilityDefinitions,
+            // S011: what it says it is, whether a maker this controller trusts vouches for it, the serial if shared
+            about: checkAbout(r.about),
+            genuine: verifyGenuine(r.genuine, {
+              deviceKey: device.key,
+              controllerKey: identity.key,
+              challenge: r.challenge,
+              about: checkAbout(r.about),
+              makers: registry.makers ?? [],
+              revoked: registry.revoked ?? [],
+            }),
+            serial: checkSerial(r.serial),
           };
         } catch {
           return { name, online: false };
@@ -197,7 +270,9 @@ export async function executeTool(
     const outputCapabilities = {
       device_show_text: "display.text",
       device_show_image: "display.image",
+      device_play_video: "display.video",
       device_say: "speaker.say",
+      device_express: "display.expression",
     };
     if (outputCapabilities[name] || name === "device_custom") {
       const capability = outputCapabilities[name] ?? args.capability;
@@ -216,8 +291,20 @@ export async function executeTool(
         name === "device_custom"
           ? args.args
           : name === "device_show_image"
-            ? { mime: args.mime, data: args.data }
-            : { text: args.text };
+            ? Object.fromEntries(
+                ["mime", "data", "durationMs", "animation"].filter((k) => args[k] !== undefined).map((k) => [k, args[k]]),
+              )
+            : name === "device_play_video"
+              ? { mime: "video/x-motion-jpeg", data: args.data, fps: args.fps, ...(args.loop !== undefined ? { loop: args.loop } : {}) }
+            : name === "device_express"
+              ? Object.fromEntries(
+                  ["expression", "intensity", "durationMs", "look", "icon", "animation"]
+                    .filter((k) => args[k] !== undefined)
+                    .map((k) => [k, args[k]]),
+                )
+              : Object.fromEntries(
+                  ["text", "style", "durationMs", "animation"].filter((k) => args[k] !== undefined).map((k) => [k, args[k]]),
+                );
       if (name === "device_custom") {
         validateSchema(definition.args);
         if (definition.activation !== "any") {
@@ -226,7 +313,13 @@ export async function executeTool(
         }
       }
       validateArguments(definition.args, payload);
-      if (capability === "display.image") imageBytes(payload);
+      if (capability === "display.image") imageBytes(payload), checkImage(registration.capabilityDefinitions?.[capability], payload);
+      if (capability === "display.video") videoBytes(payload);
+      if (capability === "display.expression")
+        checkExpression(registration.capabilityDefinitions?.[capability], payload);
+      if (capability === "display.text") checkText(registration.capabilityDefinitions?.[capability], payload);
+      if (["display.text", "display.expression", "display.image"].includes(capability))
+        checkAnimation(registration.capabilityDefinitions?.[capability], payload);
       const result = await dependencies.exchange(
         device.origin,
         identity,
