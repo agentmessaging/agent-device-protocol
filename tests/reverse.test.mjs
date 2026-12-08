@@ -426,14 +426,14 @@ test("disconnect during capture cancels the result and reconnect never repeats t
 });
 
 // Sends one talk-control clip through a hub with this transcribe; returns what it saw and the events
-async function sendClip(t, heard) {
+async function sendClip(t, heard, prepare = () => {}) {
   const { Controller } = await import("../packages/sdk/controller.mjs");
   const seen = [];
   const events = [];
   const c = new Controller({ onEvent: (e) => events.push(e) }),
     owner = identity();
   c.addAgent({ address: "lola@host.local", identity: owner });
-  const hub = c.createHub({ transcribe: (audio, context) => { seen.push(context); return heard; } });
+  const hub = c.createHub({ transcribe: (audio, context) => { seen.push(context); return typeof heard === "function" ? heard() : heard; } });
   hub.server.listen(0, "127.0.0.1");
   await once(hub.server, "listening");
   const origin = "http://127.0.0.1:" + hub.server.address().port;
@@ -468,10 +468,36 @@ async function sendClip(t, heard) {
   wav.write("RIFF", 0, "latin1");
   wav.write("WAVE", 8, "latin1");
   await waitFor(() => connection.eventChallenge);
+  prepare(c, hub);
   await connection.audio(wav);
   await waitFor(() => events.some((e) => e.type === "device.input"));
   return { seen, device, input: events.find((e) => e.type === "device.input") };
 }
+
+test("hearing starts with the clip, beside the ownership check, and the words wait for it", async (t) => {
+  const order = [];
+  const { input } = await sendClip(t, () => { order.push("transcribe"); return "hello"; }, (c) => {
+    const refresh = c.refresh.bind(c);
+    c.refresh = async (...a) => {
+      order.push("check");
+      await new Promise((r) => setTimeout(r, 50));
+      const r = await refresh(...a);
+      order.push("checked");
+      return r;
+    };
+  });
+  assert.deepEqual(order, ["check", "transcribe", "checked"]);
+  assert.equal(input.text, "hello");
+});
+
+test("a clip whose ownership check fails reaches nobody, even when it was heard", async (t) => {
+  const failed = [];
+  await assert.rejects(sendClip(t, "secret", (c, hub) => {
+    c.refresh = async () => { throw new Error("Device belongs to another agent"); };
+    hub.on("audioFailed", (_key, err) => failed.push(err.message));
+  }), /Timed out/);
+  assert.deepEqual(failed, ["Device belongs to another agent"]);
+});
 
 test("transcribe is told whose clip it is", async (t) => {
   const { seen, device, input } = await sendClip(t, "hello");
