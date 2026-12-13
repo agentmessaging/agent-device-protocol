@@ -1064,7 +1064,14 @@ bool adp_event_ready(const adp_t *adp) {
   return adp->state == 2 && (!adp->secure || adp->sec_state == 1) && *adp->event_challenge && !*adp->event_id;
 }
 
-int adp_audio(adp_t *adp, const unsigned char *wav, size_t len, unsigned char **out, size_t *out_len, bool *out_binary) {
+// S013: what started the talk; anything else is left out (a missing field means follow_up)
+static void add_opened_by(cJSON *e, const char *opened_by) {
+  if (opened_by && (!strcmp(opened_by, "wake_phrase") || !strcmp(opened_by, "talk_button") || !strcmp(opened_by, "follow_up")))
+    cJSON_AddStringToObject(e, "openedBy", opened_by);
+}
+
+int adp_audio(adp_t *adp, const unsigned char *wav, size_t len, const char *opened_by, unsigned char **out,
+              size_t *out_len, bool *out_binary) {
   *out = NULL;
   *out_len = 0;
   *out_binary = adp->secure;
@@ -1087,6 +1094,7 @@ int adp_audio(adp_t *adp, const unsigned char *wav, size_t len, unsigned char **
   cJSON_AddStringToObject(e, "assignedAgent", adp->agent);
   cJSON_AddStringToObject(e, "data", b64);
   free(b64);
+  add_opened_by(e, opened_by);
   char *packet = print(seal_obj(adp, e));
   if (!packet) return -1;
   int rc = adp_secure_seal(adp, (const unsigned char *)packet, strlen(packet), out, out_len);
@@ -1106,7 +1114,7 @@ static int seal_json(adp_t *adp, cJSON *o, unsigned char **out, size_t *out_len)
   return rc;
 }
 
-int adp_talk_start(adp_t *adp, unsigned char **out, size_t *out_len) {
+int adp_talk_start(adp_t *adp, const char *opened_by, unsigned char **out, size_t *out_len) {
   *out = NULL;
   if (!has_talk(adp) || !adp->talk_on || *adp->talk_id || !adp_event_ready(adp)) return -1;
   char id[ADP_HEX];
@@ -1118,6 +1126,7 @@ int adp_talk_start(adp_t *adp, unsigned char **out, size_t *out_len) {
   cJSON_AddStringToObject(e, "to", adp->owner_key);
   cJSON_AddStringToObject(e, "assignedAgent", adp->agent);
   cJSON_AddStringToObject(e, "format", ADP_TALK_FORMAT);
+  add_opened_by(e, opened_by);
   if (seal_json(adp, seal_obj(adp, e), out, out_len)) return -1;
   adp->event_challenge[0] = 0;  // an event like any other: one per challenge, then the ack
   strcpy(adp->event_id, id);

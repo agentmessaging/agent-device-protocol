@@ -369,14 +369,15 @@ test("the C core offers no network capabilities over a plain connection", { skip
 test("the C core sends what a person said as a signed audio event", { skip }, async (t) => {
   const heard = [];
   let arrived;
-  const s = await connect(t, { secure: true, microphone: true, isHome: () => true, onAudio: (key, audio) => { heard.push([key, audio]); arrived?.(); } });
+  const s = await connect(t, { secure: true, microphone: true, isHome: () => true, onAudio: (key, audio, from) => { heard.push([key, audio, from]); arrived?.(); } });
   await once(s.hub, "connected");
   assert.equal((await call(s.endpoint, s.owner, s.deviceKey)).permissions.microphone, true);
   const next = () => new Promise((r) => (arrived = r));
   let wait = next();
-  s.talk(64044);
+  s.talk("64044 wake_phrase");
   await wait;
   assert.equal(heard[0][0], s.deviceKey);
+  assert.deepEqual(heard[0][2], { openedBy: "wake_phrase" });  // S013
   assert.equal(heard[0][1].length, 64044);
   assert.equal(heard[0][1].toString("latin1", 0, 4), "RIFF");
   // After the acknowledgement the hub issues a fresh challenge, so the person can talk again
@@ -385,6 +386,7 @@ test("the C core sends what a person said as a signed audio event", { skip }, as
   s.talk(640 * 1024);
   await wait;
   assert.equal(heard[1][1].length, 640 * 1024);
+  assert.deepEqual(heard[1][2], {});  // no opener given: the field is left out
   await new Promise((r) => setTimeout(r, 100));
   s.talk(640 * 1024 + 1);
   await new Promise((r) => setTimeout(r, 100));
@@ -540,8 +542,9 @@ test("S012: the C core streams a talk to the SDK hub once the controller turns i
   assert.deepEqual((await setTalk({ enabled: true, format: TALK_FORMAT })).value, { enabled: true, format: TALK_FORMAT });
   await until(() => s.shown.includes("TALKON 1"));
 
-  for (const l of ["S", "F 3200", "F 3200", "F 100", "E completed"]) s.line(l);
+  for (const l of ["S follow_up", "F 3200", "F 3200", "F 100", "E completed"]) s.line(l);
   await until(() => talks.length === 1);
+  assert.equal(talks[0].openedBy, "follow_up");  // S013
   const first = await talks[0].ended;
   assert.equal(first.reason, "completed");
   assert.equal(first.pcm.length, 6500);

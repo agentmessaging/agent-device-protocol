@@ -64,6 +64,9 @@ static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static unsigned char *clip;
 static size_t clip_len;
 static int64_t clip_at;
+// S013: what started the recording in progress (read by the session for audio.start) and the one in the clip
+static const char *volatile talk_opener;
+static const char *clip_opener;
 // S012: the talk task writes the buffer, the session task reads it; the state changes under lock
 #define TALK_BUFFER (2 * RATE * 2)  // 2 s of PCM: more waiting than that and the stream gives up
 static StreamBufferHandle_t talk_buf;
@@ -299,7 +302,9 @@ static void talk_task(void *arg) {
     reset = true;
     unsigned char *wav = heap_caps_malloc(44 + MAX_SAMPLES * 2, MALLOC_CAP_SPIRAM);
     if (!wav) continue;
-    ESP_LOGI(TAG, "Talk: recording");
+    // The debug console's test press counts as the button
+    talk_opener = followup ? "follow_up" : go ? "wake_phrase" : "talk_button";
+    ESP_LOGI(TAG, "Talk: recording (%s)", talk_opener);
     int16_t *ordered = NULL;
     int pre_frames = 0;
     if (go && !followup && pre && pre_n) {  // oldest first
@@ -326,6 +331,7 @@ static void talk_task(void *arg) {
       clip = wav;
       clip_len = 44 + n * 2;
       clip_at = esp_timer_get_time();
+      clip_opener = talk_opener;
       portEXIT_CRITICAL(&lock);
       free(old);
       ESP_LOGI(TAG, "Talk: %d ms recorded", n * 1000 / RATE);
@@ -360,6 +366,7 @@ size_t adp_board_talk_read(unsigned char *pcm, size_t max, bool *ended) {
   *ended = ending && n == have;
   return n;
 }
+const char *adp_board_talk_opened_by(void) { return talk_opener; }
 const char *adp_board_talk_reason(void) {
   static const char *const reasons[] = {"completed", "stopped", "hardware_unavailable"};
   return reasons[talk_reason];
@@ -389,10 +396,11 @@ void adp_board_hear_now(int ms) {
 }
 
 // The latest clip for the controller, once. Returns false when there is none, or it waited too long.
-bool adp_board_take_talk(unsigned char **wav, size_t *len) {
+bool adp_board_take_talk(unsigned char **wav, size_t *len, const char **opened_by) {
   portENTER_CRITICAL(&lock);
   unsigned char *c = clip;
   size_t l = clip_len;
+  const char *o = clip_opener;
   bool fresh = c && esp_timer_get_time() - clip_at < STALE_MS * 1000LL;
   clip = NULL;
   portEXIT_CRITICAL(&lock);
@@ -403,6 +411,7 @@ bool adp_board_take_talk(unsigned char **wav, size_t *len) {
   if (!fresh) return false;
   *wav = c;
   *len = l;
+  *opened_by = o;
   return true;
 }
 

@@ -29,6 +29,8 @@ c.createHub({
     let bytes = 0;
     for await (const frame of talk) bytes += frame.length;
     if (talk.signal.aborted || !context.device) talk.stop();
+    // S013: the device's claim of what opened the talk
+    if (talk.openedBy === "wake_phrase" || context.openedBy === "talk_button") bytes++;
     const { reason, wav } = await talk.ended;
     return reason === "completed" ? String(bytes + wav.length) : "";
   },
@@ -48,8 +50,9 @@ const bridge = new DeviceConnection({
 });
 void bridge.input("hello");
 void bridge.input("hello", { via: "siri" });
+void bridge.audio(new Uint8Array(44), { openedBy: "follow_up" });
 if (bridge.talkFormat) {
-  const talk = bridge.talk();
+  const talk = bridge.talk({ openedBy: "wake_phrase" });
   talk.on("stop", () => talk.end("stopped"));
   talk.frame(new Uint8Array(3200));
   talk.end();
