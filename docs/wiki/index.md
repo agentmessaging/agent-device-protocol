@@ -23,6 +23,7 @@ Updated: 2026-12-04. Proposed work below is **not implemented** by these documen
 - [S010 — Pictures and video on a device's face](specs/S010-pictures-and-video-on-a-face.md): `display.image` for a while on a face, and `display.video`, a short MJPEG clip; accepted, SDK implemented.
 - [S011 — What a device is, and proof that it is genuine](specs/S011-device-identity-and-genuine-proof.md): optional `about`, a batch-key proof of genuine hardware that does not identify one device, and a serial number the owner can share; accepted, implemented in the SDK, reference controller and ESP32.
 - [S012 — Streaming what a person says while they talk](specs/S012-streamed-talk.md): capability `audio.stream`, a signed `audio.start` and `media.frame`/`media.end` inside `/v1/secure`, end of turn by streaming speech-to-text with the device as backstop, barge-in by button and failure cases; accepted, implemented in the SDK and ESP32 client, physical test pending.
+- [S013 — What opened a talk](specs/S013-what-opened-a-talk.md): optional `openedBy` (`wake_phrase`, `talk_button`, `follow_up`) on `audio` and `audio.start`, a device claim that lets a controller skip its addressee check for a talk the person opened on purpose; accepted.
 
 ## Work items
 
@@ -39,6 +40,7 @@ Updated: 2026-12-04. Proposed work below is **not implemented** by these documen
 - [F013 — Expressive eyes for the toy](backlog/F013-expressive-eyes.md): P2, in progress; the conversation's emotions on the toy's eyes, decided by the agent; depends on S007 and a faster eyes board.
 - [F014 — What a device is, and proof that it is genuine](backlog/F014-device-identity.md): P3, done; checked on the physical toy.
 - [F016 — Stream what a person says while they talk](backlog/F016-streamed-talk.md): P2, in progress (SDK and ESP32 done, physical test pending); depends on S003, S004 and F008.
+- [F017 — Say what opened a talk](backlog/F017-what-opened-a-talk.md): P2, ready; depends on S004 and S012.
 
 ## Sources
 
