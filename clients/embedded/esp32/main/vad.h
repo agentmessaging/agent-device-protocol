@@ -7,7 +7,14 @@
 #define ADP_VAD_FRAME 480       // 30 ms at 16 kHz
 #define ADP_VAD_HISTORY 50      // the quiet level is the quietest frame of the last 1.5 s
 #define ADP_VAD_ABOVE_DB 10.0f  // speech is this far above the quiet level
-#define ADP_VAD_QUIET_END_MS 1000
+#if __has_include("sdkconfig.h")
+#include "sdkconfig.h"
+#endif
+#ifdef CONFIG_ADP_VAD_QUIET_END_MS
+#define ADP_VAD_QUIET_END_MS CONFIG_ADP_VAD_QUIET_END_MS  // quiet after speech that ends a turn
+#else
+#define ADP_VAD_QUIET_END_MS 1000  // the host test build has no sdkconfig
+#endif
 // Speech is at least this loud (after the low cut, before the recording's gain). Measured on the XIAO's PDM mic
 // (2026-11-23): voices at arm's length -53 to -55 dBFS at their loudest, room noise -66 to -70. At the old -70 a quiet
 // room's noise counted as speech in the answer window, and the agent answered words nobody said, in a loop.

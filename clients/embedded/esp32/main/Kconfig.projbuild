@@ -146,6 +146,15 @@ menu "Agent Device Protocol"
             audio event, over the encrypted connection only. The user LED is on while the
             microphone runs.
 
+    config ADP_VAD_QUIET_END_MS
+        int "Quiet that ends a turn (ms)"
+        default 1000
+        range 400 3000
+        depends on ADP_MICROPHONE
+        help
+            How long the room must be quiet after the person spoke before the clip is sent. Shorter answers sooner;
+            too short cuts a person who pauses mid-sentence. Counted in 30 ms frames.
+
     config ADP_TALK_GPIO
         int "Talk button pin"
         default 0
