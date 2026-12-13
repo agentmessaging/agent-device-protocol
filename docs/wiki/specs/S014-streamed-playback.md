@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Proposed; the owner asked for the work on 2026-12-13 ("do the streaming improve"). Wire names are proposed until an implementation passes the physical test. |
+| Status | Proposed; the owner asked for the work on 2026-12-13 ("do the streaming improve"). Implemented in the SDK and the ESP32 client (F018); physical test pending. Wire names are proposed until an implementation passes it. |
 | Date | 2026-12-13 |
 | Owner | Unassigned |
 | Work | [F018](../backlog/F018-streamed-playback.md); follows [S012](S012-streamed-talk.md) (its decision 6, "speaker stream: not now"); related [S003](S003-encrypted-home-network-connection.md), [S004](S004-wake-phrase-listening.md), [F008](../backlog/F008-esp32-eyes-and-ears.md) |

@@ -74,6 +74,19 @@ A device may say what started the talk ([S013](wiki/specs/S013-what-opened-a-tal
 
 The hub enforces S012's limits and closes the connection when one breaks: frames only for the one open talk, in sequence, 2 to 3,200 bytes each, at most 640,000 bytes, no faster than real time plus 2 seconds, and an end within 25 seconds. A host using `ReverseHub` directly gets the same `Talk` from its `onTalk(key, talk)` option or the hub's `talk` event.
 
+### Streamed playback (S014)
+
+A device on `/v1/secure` that lists `speaker.stream` ([S014](wiki/specs/S014-streamed-playback.md)) plays speech as it arrives:
+
+```js
+const playback = controller.playStream(agent, deviceKey);
+for await (const chunk of speechStream) if (!playback.write(chunk)) break;  // 16 kHz mono s16le PCM, any chunk size
+playback.end();  // or playback.stop() for silence now
+const { played } = await playback.result;  // when it played, or false when it stopped (a person talked)
+```
+
+`playStream` sends the signed `speaker.stream` call and returns the writer at once. Frames written before the call reaches the device wait in the hub, so they follow it. `write` returns false once the device answered (stop making speech) and throws past 256,000 bytes (8 s): end the stream and open the next. The device answers each call at the end, like `speaker.play`, so open the next sentence's stream shortly before the current one ends; at most two may be pending. `controller.invoke` refuses `speaker.stream`. A device without it keeps getting `speaker.play`. On the device side, `connection.playback(id)` takes the frames of the call with that id (register it before the adapter's first `await`); frames for any other id are ignored, and a broken sequence, an odd or oversized frame, or more than 256,000 bytes closes the connection.
+
 ## Conformance
 
 `tests/conformance/controller-contract.mjs` exports `controllerConformance(makeController)`. Supply an adapter implementing the Controller methods used by the scenarios, and run it with Node's test runner. The test double uses real signed HTTP bridges and distinct agent keys; it checks no-device agents, many-agent routing, signed ownership truth, idle refusal, last-jump behavior, discarded late capture and fixed argument validation. `tests/reverse.test.mjs` exercises outbound pinning, reconnect/replay and device input; `tests/extensions.test.mjs` covers local output, custom capability validation and indicators. The reference controller's profile/MCP tests cover migration, cross-process activation and tool integration.

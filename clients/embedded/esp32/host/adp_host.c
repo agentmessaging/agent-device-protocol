@@ -11,6 +11,8 @@
 //       stream offers S012 streamed talk: "S" opens a talk, "F <bytes>" sends a frame of that much PCM, "E <reason>"
 //       ends it (stdout "NOTALK" when one cannot be sent); stderr "TALKON 1|0" when the controller turns it on or
 //       off and "TALKSTOP" when it stops the open talk.
+//       playstream offers S014 speaker.stream (with speaker): stderr "SOPEN <talking>", "SPCM <bytes> <byte sum>",
+//       "SEND", "SSTOP"; "K" toggles a person talking, "P <1|0>" finishes the oldest stream (played or not).
 //   adp_host x25519 SECRET_HEX                 print the X25519 public key (S003 test vectors)
 //   adp_host secure-keys SHARED_HEX HELLO_HEX ACCEPT_HEX   print both direction keys
 //   adp_host secure-seal KEY_HEX < text        print the first message sealed with this key, as hex
@@ -114,6 +116,21 @@ static int video(unsigned char *clip, size_t len, int fps, bool loop, void *user
   return 0;
 }
 
+// S014: the board's side of streamed playback, as lines on stderr
+static bool host_talking;
+static int stream_open(void *user) {
+  fprintf(stderr, "SOPEN %d\n", host_talking);
+  return host_talking ? 1 : 0;
+}
+static bool stream_write(const unsigned char *pcm, size_t len, void *user) {
+  unsigned sum = 0;
+  for (size_t i = 0; i < len; i++) sum += pcm[i];
+  fprintf(stderr, "SPCM %zu %u\n", len, sum);
+  return true;
+}
+static void stream_end(void *user) { fprintf(stderr, "SEND\n"); }
+static void stream_stop(void *user) { fprintf(stderr, "SSTOP\n"); }
+
 int main(int argc, char **argv) {
   unsigned char seed[32], pk[32], sk[64];
   size_t n = 0;
@@ -179,6 +196,8 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[i], "expression") || !strcmp(argv[i], "styled")) adp.animations = host_animations, adp.animation_count = 7;
     if (!strcmp(argv[i], "secure")) adp.secure = true;
     if (!strcmp(argv[i], "speaker")) adp.play = play;
+    if (!strcmp(argv[i], "playstream"))
+      adp.stream_open = stream_open, adp.stream_write = stream_write, adp.stream_end = stream_end, adp.stream_stop = stream_stop;
     if (!strcmp(argv[i], "picture")) adp.show_picture = picture, adp.play_video = video, adp.animations = host_animations, adp.animation_count = 7;
     if (!strcmp(argv[i], "microphone")) adp.microphone = true;
     if (!strcmp(argv[i], "stream")) adp.stream_talk = true;
@@ -225,6 +244,24 @@ int main(int argc, char **argv) {
         free(out);
       }
       free(wav);
+      continue;
+    }
+    if (line[0] == 'K' && line[1] == '\n') {  // S014: a person starts or stops talking
+      host_talking = !host_talking;
+      continue;
+    }
+    if (line[0] == 'P' && line[1] == ' ') {  // S014: the board finished the oldest stream, played to the end (1) or not
+      unsigned char *out = NULL;
+      size_t out_len = 0;
+      if (adp_stream_done(&adp, line[2] == '1', &out, &out_len)) {
+        puts("NOSTREAM");
+      } else {
+        putchar('B');
+        putchar(' ');
+        for (size_t i = 0; i < out_len; i++) printf("%02x", out[i]);
+        putchar('\n');
+      }
+      free(out);
       continue;
     }
     if ((line[0] == 'S' || line[0] == 'F' || line[0] == 'E') && (line[1] == ' ' || line[1] == '\n')) {  // S012

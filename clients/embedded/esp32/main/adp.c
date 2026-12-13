@@ -169,6 +169,8 @@ void adp_new_session(adp_t *adp) {
   adp->event_challenge[0] = adp->event_id[0] = 0;
   adp->talk_on = adp->talk_stop = false;  // S012: streaming is per connection; a broken talk is lost
   adp->talk_id[0] = 0;
+  adp->play_n = 0;  // S014: a pending stream is lost with its connection
+  adp->play_open = false;
   sodium_memzero(adp->sec_tx, sizeof adp->sec_tx);
   sodium_memzero(adp->sec_rx, sizeof adp->sec_rx);
 }
@@ -383,6 +385,14 @@ static bool has_networks(const adp_t *adp) { return adp->secure && adp->net_add 
 
 // S012: streamed talk needs the microphone grant and the encrypted connection
 static bool has_talk(const adp_t *adp) { return adp->stream_talk && adp->microphone && adp->secure; }
+// S014: streamed playback needs the speaker grant and the encrypted connection
+static bool has_stream(const adp_t *adp) {
+  return adp->play && adp->stream_open && adp->stream_write && adp->stream_end && adp->stream_stop && adp->secure;
+}
+static const char STREAM_DEFINITION[] =
+    "{\"activation\":\"active\",\"args\":{\"type\":\"object\",\"properties\":{"
+    "\"format\":{\"type\":\"string\",\"enum\":[\"" ADP_TALK_FORMAT "\"],\"maxLength\":64}},"
+    "\"required\":[\"format\"],\"additionalProperties\":false}}";
 static const char TALK_DEFINITION[] =
     "{\"activation\":\"any\",\"args\":{\"type\":\"object\",\"properties\":{"
     "\"enabled\":{\"type\":\"boolean\"},"
@@ -471,6 +481,11 @@ static cJSON *registration(adp_t *adp, cJSON *r) {
     cJSON_AddItemToObject(defs, "speaker.play", d);
     cJSON_AddTrueToObject(perm, "speaker.play");
   }
+  if (has_stream(adp)) {
+    cJSON_AddItemToArray(caps, cJSON_CreateString("speaker.stream"));
+    cJSON_AddItemToObject(defs, "speaker.stream", cJSON_Parse(STREAM_DEFINITION));
+    cJSON_AddTrueToObject(perm, "speaker.stream");
+  }
   if (has_networks(adp)) {  // S005: flat arguments, passwords only ever sent to the board
     static const char *net[][2] = {
         {"network.add", "{\"activation\":\"any\",\"args\":{\"type\":\"object\",\"properties\":{"
@@ -521,6 +536,8 @@ static bool valid_args(const adp_t *adp, const char *capability, const cJSON *ar
     return cJSON_IsObject(args) && cJSON_IsBool(on) && cJSON_GetArraySize(args) == (format ? 2 : 1) &&
            (format ? is(format, ADP_TALK_FORMAT) : !cJSON_IsTrue(on));
   }
+  if (!strcmp(capability, "speaker.stream"))
+    return cJSON_IsObject(args) && cJSON_GetArraySize(args) == 1 && is(field(args, "format"), ADP_TALK_FORMAT);
   if (!strcmp(capability, "speaker.play")) {
     const cJSON *mime = field(args, "mime"), *data = field(args, "data");
     return cJSON_IsObject(args) && cJSON_GetArraySize(args) == 2 && is(mime, "audio/wav") && cJSON_IsString(data) &&
@@ -603,6 +620,9 @@ static void play_result(adp_t *adp, const cJSON *args, cJSON *r) {
   if (!wav) {
     cJSON_AddFalseToObject(r, "ok");
     cJSON_AddStringToObject(r, "error", "invalid_arguments");
+  } else if (adp->play_open) {  // S014: not while a playback stream still receives
+    cJSON_AddFalseToObject(r, "ok");
+    cJSON_AddStringToObject(r, "error", "denied");
   } else if (adp->play(wav, len, &played, adp->user)) {
     cJSON_AddFalseToObject(r, "ok");
     cJSON_AddStringToObject(r, "error", "hardware_unavailable");
@@ -611,6 +631,26 @@ static void play_result(adp_t *adp, const cJSON *args, cJSON *r) {
     cJSON_AddBoolToObject(cJSON_AddObjectToObject(r, "value"), "played", played);
   }
   free(wav);
+}
+
+// S014: opens a playback stream. Its answer comes when it played or stopped (adp_stream_done), unless refused now.
+static void stream_result(adp_t *adp, const cJSON *msg, cJSON *r) {
+  int rc = adp->play_open || adp->play_n >= ADP_PLAY_PENDING || !adp->rpc_id ? 2 : adp->stream_open(adp->user);
+  if (rc == 0) {
+    strcpy(adp->pend[adp->play_n].id, field(msg, "id")->valuestring);
+    strcpy(adp->pend[adp->play_n].challenge, field(msg, "challenge")->valuestring);
+    strcpy(adp->pend[adp->play_n].rpc, adp->rpc_id);
+    adp->play_n++;
+    adp->play_open = true;
+    adp->play_seq = adp->play_bytes = 0;
+    adp->rpc_deferred = true;
+  } else if (rc == 1) {  // a person is talking, as speaker.play
+    cJSON_AddTrueToObject(r, "ok");
+    cJSON_AddFalseToObject(cJSON_AddObjectToObject(r, "value"), "played");
+  } else {
+    cJSON_AddFalseToObject(r, "ok");
+    cJSON_AddStringToObject(r, "error", rc == 2 ? "denied" : "hardware_unavailable");
+  }
 }
 
 // {mime:"image/jpeg",data:"<standard base64>"} as protocol/v1.md defines it, or hardware_unavailable
@@ -682,6 +722,7 @@ static cJSON *invoke(adp_t *adp, const cJSON *msg, cJSON *r) {
             (!strcmp(cap->valuestring, "device.health") || ((adp->show_text || adp->show_styled) && !strcmp(cap->valuestring, "display.text")) ||
              (adp->snapshot && !strcmp(cap->valuestring, "camera.snapshot")) ||
              (adp->play && !strcmp(cap->valuestring, "speaker.play")) ||
+             (has_stream(adp) && !strcmp(cap->valuestring, "speaker.stream")) ||
              (adp->express && !strcmp(cap->valuestring, "display.expression")) ||
              (has_talk(adp) && !strcmp(cap->valuestring, "audio.stream")) ||
              (adp->show_picture && !strcmp(cap->valuestring, "display.image")) ||
@@ -709,6 +750,8 @@ static cJSON *invoke(adp_t *adp, const cJSON *msg, cJSON *r) {
     snapshot_result(adp, r);
   } else if (!strcmp(cap->valuestring, "speaker.play")) {
     play_result(adp, args, r);
+  } else if (!strcmp(cap->valuestring, "speaker.stream")) {
+    stream_result(adp, msg, r);
   } else if (!strcmp(cap->valuestring, "audio.stream")) {
     adp->talk_on = cJSON_IsTrue(field(args, "enabled"));  // for this connection only; an open stream finishes
     cJSON_AddTrueToObject(r, "ok");
@@ -838,6 +881,35 @@ static char *print(cJSON *o) {
   return s;
 }
 
+// S014: a frame or the end of the open playback stream. Another id is a stream already answered or refused: ignored.
+static int stream_message(adp_t *adp, const cJSON *m) {
+  bool frame = is(field(m, "type"), "media.frame");
+  const cJSON *id = field(m, "id"), *seq = field(m, "sequence"), *v = field(m, frame ? "data" : "reason");
+  if (cJSON_GetArraySize(m) != 5 || !hex48(id) || !cJSON_IsNumber(seq) || !cJSON_IsString(v)) return -1;
+  if (!adp->play_open || strcmp(id->valuestring, adp->pend[adp->play_n - 1].id)) return 0;
+  if (seq->valuedouble != (double)adp->play_seq) return -1;
+  if (!frame) {
+    adp->play_open = false;
+    if (!strcmp(v->valuestring, "completed"))
+      adp->stream_end(adp->user);
+    else if (!strcmp(v->valuestring, "stopped"))
+      adp->stream_stop(adp->user);
+    else
+      return -1;
+    return 0;
+  }
+  static unsigned char pcm[ADP_PLAY_FRAME];  // the session task only
+  size_t n = 0, b64 = strlen(v->valuestring);
+  // Exact standard base64 (padding and zero bits checked), whole PCM samples, within the stream's total
+  if (b64 > sodium_base64_ENCODED_LEN(ADP_PLAY_FRAME, sodium_base64_VARIANT_ORIGINAL) - 1 ||
+      sodium_base642bin(pcm, sizeof pcm, v->valuestring, b64, NULL, &n, NULL, sodium_base64_VARIANT_ORIGINAL) || n < 2 ||
+      n % 2 || adp->play_bytes + n > ADP_PLAY_MAX)
+    return -1;
+  adp->play_bytes += n;
+  adp->play_seq++;
+  return adp->stream_write(pcm, n, adp->user) ? 0 : -1;
+}
+
 int adp_handle(adp_t *adp, const char *frame, size_t len, int64_t now, char **out) {
   *out = NULL;
   if (len > ADP_MAX_FRAME) return -1;
@@ -886,7 +958,16 @@ int adp_handle(adp_t *adp, const char *frame, size_t len, int64_t now, char **ou
     rc = hex48(field(m, "challenge")) ? 0 : -1;
     if (!rc) strcpy(adp->event_challenge, field(m, "challenge")->valuestring);
   } else if (is(type, "cancel")) {
-    rc = 0;  // calls are answered before the next frame, so nothing is left to cancel
+    // Calls are answered before the next frame, except a playback stream (S014): the controller gave up, silence
+    rc = 0;
+    for (int i = 0; i < adp->play_n; i++)
+      if (is(field(m, "id"), adp->pend[i].rpc)) {
+        adp->play_open = false;
+        adp->stream_stop(adp->user);
+        break;
+      }
+  } else if ((is(type, "media.frame") || is(type, "media.end")) && is(field(m, "kind"), "speaker")) {
+    rc = stream_message(adp, m);
   } else if (is(type, "media.stop")) {
     // S012: stops only the open stream; one that already ended is ignored
     rc = hex48(field(m, "id")) && cJSON_GetArraySize(m) == 2 ? 0 : -1;
@@ -894,9 +975,19 @@ int adp_handle(adp_t *adp, const char *frame, size_t len, int64_t now, char **ou
   } else if (is(type, "rpc") && hex48(field(m, "id"))) {
     const cJSON *method = field(m, "method");
     int status = 0;
+    adp->rpc_id = field(m, "id")->valuestring;
+    adp->rpc_deferred = false;
     cJSON *body = is(method, "challenge") ? challenge(adp, now, &status)
                   : is(method, "request") ? request(adp, field(m, "body"), now, &status)
                                           : NULL;
+    adp->rpc_id = NULL;
+    if (adp->rpc_deferred) {  // S014: a playback stream answers when it played or stopped
+      adp->rpc_deferred = false;
+      cJSON_Delete(body);
+      body = NULL;
+      status = 0;
+      rc = 0;
+    }
     if (status && !body) status = 503;
     if (status) {
       cJSON *r = cJSON_CreateObject();
@@ -1170,4 +1261,27 @@ int adp_talk_end(adp_t *adp, const char *reason, unsigned char **out, size_t *ou
   adp->talk_id[0] = 0;
   adp->talk_stop = false;
   return rc;
+}
+
+// ---- S014 streamed playback (docs/wiki/specs/S014-streamed-playback.md)
+
+int adp_stream_done(adp_t *adp, bool played, unsigned char **out, size_t *out_len) {
+  *out = NULL;
+  if (!adp->play_n || !adp->secure) return -1;
+  cJSON *r = cJSON_CreateObject();
+  cJSON_AddStringToObject(r, "to", adp->owner_key);
+  cJSON_AddStringToObject(r, "id", adp->pend[0].id);
+  cJSON_AddStringToObject(r, "challenge", adp->pend[0].challenge);
+  cJSON_AddStringToObject(r, "type", "result");
+  cJSON_AddTrueToObject(r, "ok");
+  cJSON_AddBoolToObject(cJSON_AddObjectToObject(r, "value"), "played", played);
+  cJSON *w = cJSON_CreateObject();
+  cJSON_AddStringToObject(w, "type", "rpc.result");
+  cJSON_AddStringToObject(w, "id", adp->pend[0].rpc);
+  cJSON_AddNumberToObject(w, "status", 200);
+  cJSON_AddItemToObject(w, "body", seal_obj(adp, r));
+  if (adp->play_n == 1) adp->play_open = false;  // the board ended the stream that still received (it stopped)
+  memmove(adp->pend, adp->pend + 1, sizeof adp->pend[0] * (ADP_PLAY_PENDING - 1));
+  adp->play_n--;
+  return seal_json(adp, w, out, out_len);
 }

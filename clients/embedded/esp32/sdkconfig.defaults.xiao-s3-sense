@@ -37,3 +37,5 @@ CONFIG_ADP_ABOUT_HARDWARE="XIAO ESP32-S3 Sense, XIAO ESP32-C5 eyes"
 CONFIG_ADP_VAD_QUIET_END_MS=700
 # S012: stream a talk when the controller asks for it (whole clips otherwise)
 CONFIG_ADP_STREAM_TALK=y
+# S014: play the agent's speech as it arrives when the controller streams it (speaker.play otherwise)
+CONFIG_ADP_STREAM_PLAY=y

@@ -23,6 +23,9 @@ extern const char *const adp_looks[5];
 #define ADP_NETWORKS 8                  // Wi-Fi networks a board keeps (S005)
 #define ADP_TALK_FORMAT "audio/pcm;format=s16le;rate=16000;channels=1"  // S012, the one streamed format
 #define ADP_TALK_FRAME 3200             // S012: PCM bytes in a full media.frame (100 ms)
+#define ADP_PLAY_FRAME 8000             // S014: most PCM bytes in a speaker media.frame (250 ms)
+#define ADP_PLAY_MAX 256000             // S014: most PCM bytes in one playback stream (8 s)
+#define ADP_PLAY_PENDING 2              // S014: speaker.stream calls waiting for their answer
 
 typedef struct {
   unsigned char sk[64];  // libsodium secret key: seed then public key
@@ -64,6 +67,15 @@ typedef struct {
   // at most ADP_MAX_PLAY bytes) to the end and returns 0, with *played false when it played nothing
   // because a person is talking at the device.
   int (*play)(const unsigned char *wav, size_t len, bool *played, void *user);
+  // S014 speaker.stream, offered with play and all four of these on an encrypted connection (the speaker grant).
+  // stream_open: a new stream; 0 accepted, 1 a person is talking (answered played:false at once), -1 failed.
+  // stream_write: PCM for the newest stream; false when the board cannot take it (the connection closes).
+  // stream_end: the newest stream has all its audio. stream_stop: silence now; every pending stream ends.
+  // The board tells the session when the oldest pending stream finished; the session answers it with adp_stream_done.
+  int (*stream_open)(void *user);
+  bool (*stream_write)(const unsigned char *pcm, size_t len, void *user);
+  void (*stream_end)(void *user);
+  void (*stream_stop)(void *user);
   // The owner's microphone grant: advertised, and needed for adp_audio().
   bool microphone;
   // S012: the board can stream a talk. audio.stream is offered with the microphone grant on an encrypted connection.
@@ -115,6 +127,16 @@ typedef struct {
   char talk_id[ADP_HEX];
   uint32_t talk_seq;
   bool talk_stop;
+  // S014, per connection: pending speaker.stream calls, oldest first, each with what its signed answer needs; the
+  // newest receives frames while play_open
+  struct {
+    char id[ADP_HEX], challenge[ADP_HEX], rpc[ADP_HEX];
+  } pend[ADP_PLAY_PENDING];
+  int play_n;
+  bool play_open;
+  uint32_t play_seq, play_bytes;
+  const char *rpc_id;  // while an rpc is handled
+  bool rpc_deferred;   // its answer comes later
 } adp_t;
 
 // Returns 0, or -1 for a bad owner key or agent address. Needs sodium_init() first.
@@ -149,6 +171,9 @@ int adp_audio(adp_t *adp, const unsigned char *wav, size_t len, const char *open
 int adp_talk_start(adp_t *adp, const char *opened_by, unsigned char **out, size_t *out_len);
 int adp_talk_frame(adp_t *adp, const unsigned char *pcm, size_t len, unsigned char **out, size_t *out_len);
 int adp_talk_end(adp_t *adp, const char *reason, unsigned char **out, size_t *out_len);
+// S014: the board finished the oldest pending playback stream, played to the end or not. *out is the signed answer to
+// its speaker.stream call ({played}), encrypted. Returns -1 when no call is pending.
+int adp_stream_done(adp_t *adp, bool played, unsigned char **out, size_t *out_len);
 // S003 key schedule: both direction keys from the X25519 result and the decoded hello and accept bodies.
 void adp_secure_keys(const unsigned char shared[32], const unsigned char *hello, size_t hello_len,
                      const unsigned char *accept, size_t accept_len, unsigned char controller_to_device[32],

@@ -155,6 +155,16 @@ menu "Agent Device Protocol"
             How long the room must be quiet after the person spoke before the clip is sent. Shorter answers sooner;
             too short cuts a person who pauses mid-sentence. Counted in 30 ms frames.
 
+    config ADP_STREAM_PLAY
+        bool "Play the agent's speech as it arrives (S014)"
+        default n
+        depends on ADP_SPEAKER && ADP_SECURE && SPIRAM
+        help
+            Offers speaker.stream on the encrypted connection. The controller sends the speech as PCM
+            frames while it is made; the board starts once 250 ms is buffered, so the first sound comes
+            about when the first audio arrives instead of after the whole sentence. speaker.play stays
+            for controllers that do not stream. Uses a ring of about 560 KB of PSRAM and a speaker task.
+
     config ADP_STREAM_TALK
         bool "Stream what a person says while they talk (S012)"
         default n

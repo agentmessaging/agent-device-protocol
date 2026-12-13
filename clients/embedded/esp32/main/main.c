@@ -36,6 +36,13 @@ int adp_net_add(const char *ssid, const char *password, int *count, void *user);
 int adp_net_remove(const char *ssid, bool *removed, int *count, void *user);
 int adp_net_list(char names[][33], char current[33], char setup[16], void *user);          // board_audio.c
 int adp_board_play(const unsigned char *wav, size_t len, bool *played, void *user);
+bool adp_board_stream_init(void);  // S014, board_audio.c
+int adp_board_stream_open(void *user);
+bool adp_board_stream_write(const unsigned char *pcm, size_t len, void *user);
+void adp_board_stream_end(void *user);
+void adp_board_stream_stop(void *user);
+bool adp_board_stream_finished(bool *played);
+void adp_board_stream_reset(void);
 bool adp_board_take_talk(unsigned char **wav, size_t *len, const char **opened_by);
 #include "talk.h"
 int adp_board_snapshot(unsigned char **jpeg, size_t *len, void *user);
@@ -149,7 +156,9 @@ static void on_ws(void *arg, esp_event_base_t base, int32_t id, void *event) {
       ESP_LOGI(TAG, "Received %d bytes in %d ms", d->payload_len, (int)(now_ms() - rx_started));
     frame_t f = {rx, d->payload_len, d->op_code == 0x2};
     rx = NULL;
-    if (xQueueSend(frames, &f, 0) != pdTRUE) {
+    // Waits for the session task rather than drop: a dropped message breaks the encrypted connection, and speech
+    // frames (S014) can come faster than they are taken. Waiting here holds the TCP window instead.
+    if (xQueueSend(frames, &f, pdMS_TO_TICKS(5000)) != pdTRUE) {
       ESP_LOGW(TAG, "Dropped a frame: the queue is full");
       free(f.data);
     }
@@ -232,6 +241,9 @@ static bool session(adp_t *adp, const char *uri) {
 #if CONFIG_ADP_STREAM_TALK
     if (adp_board_talk_state() != ADP_TALK_IDLE) tick = 20;  // frames go every 100 ms
 #endif
+#if CONFIG_ADP_STREAM_PLAY
+    if (adp->play_n) tick = 20;  // a stream's answer goes soon after it played
+#endif
     if (xQueueReceive(frames, &f, pdMS_TO_TICKS(tick)) == pdTRUE) {
       if (!f.data) break;
       unsigned char *out = NULL;
@@ -257,6 +269,18 @@ static bool session(adp_t *adp, const char *uri) {
 #if CONFIG_ADP_STREAM_TALK
     if (adp->microphone && (talk_broken || !talk_pump())) break;
 #endif
+#if CONFIG_ADP_STREAM_PLAY
+    // S014: the board finished a stream (played or stopped): its signed answer, oldest first
+    bool played;
+    while (adp->play_n && adp_board_stream_finished(&played)) {
+      unsigned char *answer;
+      size_t answer_len;
+      if (!adp_stream_done(adp, played, &answer, &answer_len)) {
+        esp_websocket_client_send_bin(client, (const char *)answer, answer_len, pdMS_TO_TICKS(5000));
+        free(answer);
+      }
+    }
+#endif
 #if CONFIG_ADP_MICROPHONE
     unsigned char *wav, *out;
     size_t wav_len, out_len;
@@ -275,6 +299,9 @@ static bool session(adp_t *adp, const char *uri) {
     if ((uint32_t)now_ms() - seen > 35000) break;  // controller went silent
   }
   adp_eyes_connected(false);
+#if CONFIG_ADP_STREAM_PLAY
+  adp_board_stream_reset();  // silence: a pending stream is lost with its connection (S014)
+#endif
 #if CONFIG_ADP_STREAM_TALK
   talk_adp = NULL;
   if (adp->microphone) adp_board_talk_lost();  // a talk that broke is never resent (S012)
@@ -308,7 +335,7 @@ void app_main(void) {
   }
   ESP_ERROR_CHECK(err);
   if (sodium_init() < 0) abort();
-  frames = xQueueCreate(4, sizeof(frame_t));
+  frames = xQueueCreate(8, sizeof(frame_t));
   start_wifi();
 
   static adp_t adp;
@@ -391,6 +418,12 @@ void app_main(void) {
 #endif
 #if CONFIG_ADP_SPEAKER
     adp.play = adp_board_play;
+#endif
+#if CONFIG_ADP_STREAM_PLAY
+    if (adp_board_stream_init()) {  // S014: a ring of about 560 KB in PSRAM and a speaker task
+      adp.stream_open = adp_board_stream_open, adp.stream_write = adp_board_stream_write;
+      adp.stream_end = adp_board_stream_end, adp.stream_stop = adp_board_stream_stop;
+    }
 #endif
   }
 #endif
