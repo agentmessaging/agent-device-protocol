@@ -620,7 +620,7 @@ static void play_result(adp_t *adp, const cJSON *args, cJSON *r) {
   if (!wav) {
     cJSON_AddFalseToObject(r, "ok");
     cJSON_AddStringToObject(r, "error", "invalid_arguments");
-  } else if (adp->play_open) {  // S014: not while a playback stream still receives
+  } else if (adp->play_n) {  // S014: not while a stream is pending; the board answers streams on this task
     cJSON_AddFalseToObject(r, "ok");
     cJSON_AddStringToObject(r, "error", "denied");
   } else if (adp->play(wav, len, &played, adp->user)) {

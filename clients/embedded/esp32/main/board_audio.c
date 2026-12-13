@@ -259,6 +259,7 @@ static void talk_task(void *arg) {
       if (i2s_channel_read(mic, frame, sizeof frame, &got, 200) || got != sizeof frame) continue;
       if (playing) {
         reset = true;  // it would hear the agent
+        if (button_down() || talk_requested) goto pressed;  // the talk button still cuts the answer off
         continue;
       }
       if (reset) {
@@ -298,6 +299,7 @@ static void talk_task(void *arg) {
     } else {
       vTaskDelay(pdMS_TO_TICKS(20));
     }
+  pressed:
     if (!go && !button_down() && !talk_requested) continue;
     talk_requested = false;
     followup_at = 0;
@@ -471,6 +473,7 @@ static play_stream_t ps[2];
 static uint32_t ps_head, ps_tail;
 static size_t ps_discard;  // bytes at the front of the ring that belong to stopped streams
 static bool ps_busy;       // a stream was accepted; cleared once the speaker task is idle again
+static bool ps_played;     // the last stream played to the end: only then the answer window opens
 #define PSTREAM(seq) ps[(seq) % 2]
 static bool stream_pending(void) {
   portENTER_CRITICAL(&lock);
@@ -489,18 +492,19 @@ static void stream_stop_all(void) {
       PSTREAM(s).finished = true;
       PSTREAM(s).played = false;
     }
+  ps_played = false;
   portEXIT_CRITICAL(&lock);
 }
 
 static void play_finish(uint32_t s) {
   portENTER_CRITICAL(&lock);
-  if (s >= ps_head && s < ps_tail && !PSTREAM(s).finished) PSTREAM(s).finished = PSTREAM(s).played = true;
+  if (s >= ps_head && s < ps_tail && !PSTREAM(s).finished) PSTREAM(s).finished = PSTREAM(s).played = ps_played = true;
   portEXIT_CRITICAL(&lock);
 }
 
 static void play_task(void *arg) {
   static int16_t pcm[256], out[512];
-  bool on = false, hold = false, last_played = false;
+  bool on = false, hold = false;
   uint32_t cur = UINT32_MAX;
   int underruns = 0;
   int64_t waiting = 0;
@@ -520,11 +524,16 @@ static void play_task(void *arg) {
       underruns = 0;
       cur = UINT32_MAX;
       portENTER_CRITICAL(&lock);
-      if (ps_head == ps_tail) {
+      bool answered = ps_head == ps_tail;
+      if (answered) {
         ps_busy = playing = false;
-        if (listening && last_played) followup_at = esp_timer_get_time() + FOLLOWUP_DELAY_US;
+        if (listening && ps_played) followup_at = esp_timer_get_time() + FOLLOWUP_DELAY_US;
       }
       portEXIT_CRITICAL(&lock);
+      if (!answered) {  // the session task has not answered them yet
+        vTaskDelay(pdMS_TO_TICKS(10));
+        continue;
+      }
 #if CONFIG_ADP_DOCTOR
       ESP_LOGI(TAG, "Speaker task: %u bytes of stack never used", (unsigned)uxTaskGetStackHighWaterMark(NULL));
 #endif
@@ -551,12 +560,10 @@ static void play_task(void *arg) {
     }
     if (stop_play) {  // a person talks: the microphone must not pick up the agent
       stream_stop_all();
-      last_played = false;
       continue;
     }
     if (!avail && ended) {
       play_finish(s);
-      last_played = true;
       continue;
     }
     if (hold) {
@@ -567,7 +574,6 @@ static void play_task(void *arg) {
         } else if (now - waiting > PLAY_STALL_MS * 1000LL) {
           ESP_LOGW(TAG, "speaker.stream: no audio for %d s; stopped", PLAY_STALL_MS / 1000);
           stream_stop_all();
-          last_played = false;
         }
         vTaskDelay(pdMS_TO_TICKS(10));
         continue;
@@ -578,7 +584,6 @@ static void play_task(void *arg) {
         if (speaker_start(RATE)) {
           ESP_LOGW(TAG, "speaker.stream: the speaker output failed");
           stream_stop_all();
-          last_played = false;
           continue;
         }
         on = true;

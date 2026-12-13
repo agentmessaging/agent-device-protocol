@@ -635,6 +635,10 @@ test("S014: the C core plays a stream from the SDK hub, answers it at the end, a
   assert.equal(play.error, "denied");
   assert.equal((await open().result).error, "denied");
   b.end();
+  // Ended but not answered yet: still denied, or the board's wait for it would hold the task that answers it
+  await until(() => s.shown.includes("SEND"));
+  const later = await exchange(s.endpoint, s.owner, s.deviceKey, { type: "invoke", capability: "speaker.play", args: { mime: "audio/wav", data: wav.toString("base64") } }, "result");
+  assert.equal(later.error, "denied");
   const c = open();
   await until(() => lines("SOPEN").length === 3);
   assert.equal((await open().result).error, "denied");  // two pending

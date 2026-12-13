@@ -1,3 +1,6 @@
 # libsodium, cJSON, Wi-Fi and the WebSocket client do not fit the default 1 MB app partition
 CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+# The session task sends while the receive event waits for queue room (S014): separate locks, or the two deadlock
+CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK=y
