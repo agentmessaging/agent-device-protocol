@@ -91,3 +91,11 @@ The owner asked for a unique identity per device as part of its signature. The d
 ## 2026-12-05 — S011 implemented
 
 The owner accepted [S011](specs/S011-device-identity-and-genuine-proof.md). The SDK, the reference controller and the ESP32 client implement it; AI Maestro 0.107.65 showed the physical toy as genuine with a test maker key. [F014](backlog/F014-device-identity.md) is done.
+
+## 2026-12-13 — S012 streamed talk
+
+The owner asked why a toy answers in about 4.4 s when a phone app answers in 1 to 2 s. Measured that day: 1.0 s silence wait, ~0.8 s upload, 0.5 s batch transcription, 0.7 s first sentence, ~1.3 s speech back. [S012](specs/S012-streamed-talk.md) proposes streaming the talk as PCM frames inside `/v1/secure`, turned on per connection with the capability `audio.stream`, so streaming speech-to-text has the text about 0.4 s after the person stops. [F016](backlog/F016-streamed-talk.md) holds the work. Documentation only.
+
+## 2026-12-13 — S012 accepted
+
+The owner decided S012's open questions: button barge-in only, no echo canceller yet, no resend after a drop, `/v1/secure` only, 16 kHz PCM only, no speaker stream, the speech-to-text vendor is the controller's choice, and the device keeps its configured silence backstop. [S012](specs/S012-streamed-talk.md) is accepted; [F016](backlog/F016-streamed-talk.md) is ready for implementation.
