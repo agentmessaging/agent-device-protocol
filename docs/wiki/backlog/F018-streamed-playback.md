@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Type / priority / status | Feature / P2 / ready |
+| Type / priority / status | Feature / P2 / in-progress |
 | Owner | Unassigned |
 | GitHub | none (internal record) |
 | Spec | [S014](../specs/S014-streamed-playback.md) (proposed) |
@@ -17,11 +17,12 @@ In this repository: the SDK (`ReverseHub`, `Controller`, `DeviceConnection`, `ex
 
 ## Acceptance
 
-- [ ] SDK checks of S014 pass on a computer, including old/new compatibility both ways.
-- [ ] The ESP32 core passes the same checks against the SDK hub (host test); the firmware builds for the XIAO ESP32-S3 Sense.
+- [x] SDK checks of S014 pass on a computer, including old/new compatibility both ways (`tests/streamed-playback.test.mjs`).
+- [x] The ESP32 core passes the same checks against the SDK hub (`tests/esp32-client.test.mjs`); the firmware builds for the XIAO ESP32-S3 Sense.
 - [ ] Physical test plan of S014 on the toy.
 - [ ] Protocol documents updated.
 
 ## Evidence and status history
 
 - 2026-12-13: S014 written. Documentation only; no implementation.
+- 2026-12-13: implemented in the SDK (`speaker.stream` built-in, `Controller.playStream`, `ReverseHub.playback`, `Playback`, `DeviceConnection.playback`, `exchange(..., id)`) and the ESP32 client (`ADP_STREAM_PLAY`: a 576,000-byte PSRAM ring, a speaker task with the 250 ms start threshold, underrun hold and 5 s stall stop; the core answers each call signed when the board finished it). The WebSocket task now waits for the session task instead of dropping a message. Simulated only: SDK tests, the host-compiled ESP32 core against the SDK hub, and an ESP-IDF 5.5 build for the XIAO ESP32-S3 Sense with microphone, wake phrase, streamed talk, streamed playback and speaker on. Not yet run on a board.

@@ -10,6 +10,8 @@
 // Streamed talk (ADP_STREAM_TALK, S012): when the controller turns audio.stream on, a recording also goes out as
 // 100 ms PCM frames from the moment the person speaks (with up to 500 ms before it), through talk.h and main.c.
 // The board's own silence still ends the talk, and the whole clip is still kept until it knows the stream opened.
+// Streamed playback (ADP_STREAM_PLAY, S014): speaker.stream PCM goes into a ring in PSRAM as it arrives, and a speaker
+// task plays it once 250 ms is buffered. The microphone stays paused from the moment a stream is accepted.
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -257,6 +259,7 @@ static void talk_task(void *arg) {
       if (i2s_channel_read(mic, frame, sizeof frame, &got, 200) || got != sizeof frame) continue;
       if (playing) {
         reset = true;  // it would hear the agent
+        if (button_down() || talk_requested) goto pressed;  // the talk button still cuts the answer off
         continue;
       }
       if (reset) {
@@ -296,6 +299,7 @@ static void talk_task(void *arg) {
     } else {
       vTaskDelay(pdMS_TO_TICKS(20));
     }
+  pressed:
     if (!go && !button_down() && !talk_requested) continue;
     talk_requested = false;
     followup_at = 0;
@@ -429,18 +433,253 @@ static const unsigned char *chunk(const unsigned char *wav, size_t len, const ch
   return NULL;
 }
 
+// A talk in progress gives way to the agent's answer only after a pause. False: a person is talking.
+static bool talk_yields(void) {
+  if (!talking) return true;
+  cancel_followup = true;  // an answer window nobody has spoken in yet gives way to the agent
+  // S012: a streamed talk the person paused in for 300 ms ends, so the answer need not wait for the silence rule
+  if (talk_state == ADP_TALK_OPEN && talk_quiet_ms >= 300) talk_end_now = true;
+  for (int i = 0; talking && i < 20; i++) vTaskDelay(pdMS_TO_TICKS(10));
+  if (talking) return false;
+  if (talk_state == ADP_TALK_ENDING && talk_flush) talk_flush();  // media.end before the answer plays
+  return true;
+}
+
+// Stereo frames with each sample on both channels, as Meta's Muse firmware drives a MAX98357A (Waveshare S3 1.9): the
+// amplifier's channel strap (SD) then never changes what plays
+static int speaker_start(uint32_t rate) {
+  i2s_std_clk_config_t clk = I2S_STD_CLK_DEFAULT_CONFIG(rate);
+  i2s_std_slot_config_t slot = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+  return i2s_channel_reconfig_std_clock(spk, &clk) || i2s_channel_reconfig_std_slot(spk, &slot) || i2s_channel_enable(spk) ? -1 : 0;
+}
+static void speaker_stop(void) {
+  static const int16_t silence[256];
+  size_t w;
+  i2s_channel_write(spk, silence, sizeof silence, &w, 100);
+  i2s_channel_disable(spk);
+}
+
+// ---- S014 streamed playback. The session task writes each stream's PCM into one ring, in order; the speaker task
+// plays the oldest unfinished stream. Pending streams are ps_head..ps_tail-1 (at most 2), all state under lock.
+#define PLAY_RING (2 * 256000 + 64000)  // two pending streams, and room for audio of stopped ones not yet dropped
+#define PLAY_START (RATE * 2 / 4)       // 250 ms buffered before a stream starts on an idle speaker, or after an underrun
+#define PLAY_STALL_MS 5000              // a stream that gets no audio for this long stops
+typedef struct {
+  size_t in, out;  // PCM bytes written into the ring, and played
+  bool ended, finished, played;
+} play_stream_t;
+static StreamBufferHandle_t play_buf;
+static play_stream_t ps[2];
+static uint32_t ps_head, ps_tail;
+static size_t ps_discard;  // bytes at the front of the ring that belong to stopped streams
+static bool ps_busy;       // a stream was accepted; cleared once the speaker task is idle again
+static bool ps_played;     // the last stream played to the end: only then the answer window opens
+#define PSTREAM(seq) ps[(seq) % 2]
+static bool stream_pending(void) {
+  portENTER_CRITICAL(&lock);
+  bool busy = ps_busy;
+  portEXIT_CRITICAL(&lock);
+  return busy;
+}
+
+// Silence now: every pending stream ends unplayed, and its audio in the ring is dropped
+static void stream_stop_all(void) {
+  portENTER_CRITICAL(&lock);
+  for (uint32_t s = ps_head; s < ps_tail; s++)
+    if (!PSTREAM(s).finished) {
+      ps_discard += PSTREAM(s).in - PSTREAM(s).out;
+      PSTREAM(s).out = PSTREAM(s).in;
+      PSTREAM(s).finished = true;
+      PSTREAM(s).played = false;
+    }
+  ps_played = false;
+  portEXIT_CRITICAL(&lock);
+}
+
+static void play_finish(uint32_t s) {
+  portENTER_CRITICAL(&lock);
+  if (s >= ps_head && s < ps_tail && !PSTREAM(s).finished) PSTREAM(s).finished = PSTREAM(s).played = ps_played = true;
+  portEXIT_CRITICAL(&lock);
+}
+
+static void play_task(void *arg) {
+  static int16_t pcm[256], out[512];
+  bool on = false, hold = false;
+  uint32_t cur = UINT32_MAX;
+  int underruns = 0;
+  int64_t waiting = 0;
+  for (;;) {
+    portENTER_CRITICAL(&lock);
+    size_t drop = ps_discard;
+    uint32_t s = ps_head;
+    while (s < ps_tail && PSTREAM(s).finished) s++;
+    bool have = s < ps_tail, ended = have && PSTREAM(s).ended, idle = !have && ps_busy;
+    size_t avail = have ? PSTREAM(s).in - PSTREAM(s).out : 0;
+    portEXIT_CRITICAL(&lock);
+    if (idle) {  // every stream finished: the speaker goes off before speaker.play may use it
+      if (on) speaker_stop();
+      if (on) adp_eyes_talking(false);
+      on = false;
+      if (underruns) ESP_LOGW(TAG, "speaker.stream: %d underruns", underruns);
+      underruns = 0;
+      cur = UINT32_MAX;
+      portENTER_CRITICAL(&lock);
+      bool answered = ps_head == ps_tail;
+      if (answered) {
+        ps_busy = playing = false;
+        if (listening && ps_played) followup_at = esp_timer_get_time() + FOLLOWUP_DELAY_US;
+      }
+      portEXIT_CRITICAL(&lock);
+      if (!answered) {  // the session task has not answered them yet
+        vTaskDelay(pdMS_TO_TICKS(10));
+        continue;
+      }
+#if CONFIG_ADP_DOCTOR
+      ESP_LOGI(TAG, "Speaker task: %u bytes of stack never used", (unsigned)uxTaskGetStackHighWaterMark(NULL));
+#endif
+      continue;
+    }
+    if (drop) {  // stopped audio goes first: it is at the front of the ring
+      size_t got = xStreamBufferReceive(play_buf, pcm, drop < sizeof pcm ? drop : sizeof pcm, 0);
+      portENTER_CRITICAL(&lock);
+      ps_discard -= got;
+      portEXIT_CRITICAL(&lock);
+      if (!got) vTaskDelay(1);
+      continue;
+    }
+    if (!have) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+      continue;
+    }
+    if (s != cur) {
+      if (underruns) ESP_LOGW(TAG, "speaker.stream: %d underruns", underruns);
+      cur = s;
+      underruns = 0;
+      waiting = 0;
+      hold = !on;  // a stream behind another plays on with no threshold
+    }
+    if (stop_play) {  // a person talks: the microphone must not pick up the agent
+      stream_stop_all();
+      continue;
+    }
+    if (!avail && ended) {
+      play_finish(s);
+      continue;
+    }
+    if (hold) {
+      if (avail < PLAY_START && !ended) {
+        int64_t now = esp_timer_get_time();
+        if (!waiting) {
+          waiting = now;
+        } else if (now - waiting > PLAY_STALL_MS * 1000LL) {
+          ESP_LOGW(TAG, "speaker.stream: no audio for %d s; stopped", PLAY_STALL_MS / 1000);
+          stream_stop_all();
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+        continue;
+      }
+      waiting = 0;
+      hold = false;
+      if (!on) {
+        if (speaker_start(RATE)) {
+          ESP_LOGW(TAG, "speaker.stream: the speaker output failed");
+          stream_stop_all();
+          continue;
+        }
+        on = true;
+        adp_eyes_talking(true);
+        ESP_LOGI(TAG, "speaker.stream: playing, %u ms buffered", (unsigned)(avail * 1000 / (RATE * 2)));
+      }
+    }
+    if (!avail) {  // underrun: the amplifier gets zeros (auto_clear) until 250 ms is buffered again
+      hold = true;
+      underruns++;
+      continue;
+    }
+    size_t got = xStreamBufferReceive(play_buf, pcm, avail < sizeof pcm ? avail : sizeof pcm, 0);
+    portENTER_CRITICAL(&lock);
+    bool keep = s >= ps_head && !PSTREAM(s).finished;
+    if (keep)
+      PSTREAM(s).out += got;
+    else
+      ps_discard -= got;  // stopped while it was read: stream_stop_all counted these bytes as dropped
+    portEXIT_CRITICAL(&lock);
+    if (!keep) continue;
+    int n = got / 2;
+    for (int i = 0; i < n; i++) out[2 * i] = out[2 * i + 1] = pcm[i] * volume / 100;
+    size_t w;
+    i2s_channel_write(spk, out, n * 2 * sizeof *out, &w, 1000);
+  }
+}
+
+bool adp_board_stream_init(void) {
+  if (!spk) return false;
+  if (!play_buf && (play_buf = xStreamBufferCreateWithCaps(PLAY_RING, 1, MALLOC_CAP_SPIRAM)))
+    xTaskCreate(play_task, "play", 3072, NULL, 6, NULL);
+  return play_buf;
+}
+
+int adp_board_stream_open(void *user) {
+  followup_at = 0;
+  if (!talk_yields()) return 1;
+  portENTER_CRITICAL(&lock);
+  int rc = talking ? 1 : ps_tail - ps_head >= 2 ? -1 : 0;
+  if (!rc) {
+    PSTREAM(ps_tail) = (play_stream_t){0};
+    ps_tail++;
+    ps_busy = playing = true;  // no echo cancellation: the microphone pauses from now
+    stop_play = false;
+  }
+  portEXIT_CRITICAL(&lock);
+  return rc;
+}
+
+bool adp_board_stream_write(const unsigned char *pcm, size_t len, void *user) {
+  // The session task is the only writer, so the space it sees only grows
+  if (xStreamBufferSpacesAvailable(play_buf) < len) {
+    ESP_LOGW(TAG, "speaker.stream: the buffer is full");
+    return false;
+  }
+  xStreamBufferSend(play_buf, pcm, len, 0);
+  portENTER_CRITICAL(&lock);
+  play_stream_t *s = ps_tail > ps_head ? &PSTREAM(ps_tail - 1) : NULL;
+  if (s && !s->finished)
+    s->in += len;
+  else
+    ps_discard += len;  // the board stopped it already
+  portEXIT_CRITICAL(&lock);
+  return true;
+}
+
+void adp_board_stream_end(void *user) {
+  portENTER_CRITICAL(&lock);
+  if (ps_tail > ps_head) PSTREAM(ps_tail - 1).ended = true;
+  portEXIT_CRITICAL(&lock);
+}
+
+void adp_board_stream_stop(void *user) { stream_stop_all(); }
+
+bool adp_board_stream_finished(bool *played) {
+  portENTER_CRITICAL(&lock);
+  bool done = ps_tail > ps_head && PSTREAM(ps_head).finished;
+  if (done) *played = PSTREAM(ps_head).played, ps_head++;
+  portEXIT_CRITICAL(&lock);
+  return done;
+}
+
+void adp_board_stream_reset(void) {
+  stream_stop_all();
+  portENTER_CRITICAL(&lock);
+  ps_head = ps_tail;
+  portEXIT_CRITICAL(&lock);
+}
+
 int adp_board_play(const unsigned char *wav, size_t len, bool *played, void *user) {
   (void)user;
   *played = false;
   followup_at = 0;
-  if (talking) {
-    cancel_followup = true;  // an answer window nobody has spoken in yet gives way to the agent
-    // S012: a streamed talk the person paused in for 300 ms ends, so the answer need not wait for the silence rule
-    if (talk_state == ADP_TALK_OPEN && talk_quiet_ms >= 300) talk_end_now = true;
-    for (int i = 0; talking && i < 20; i++) vTaskDelay(pdMS_TO_TICKS(10));
-    if (talking) return 0;
-    if (talk_state == ADP_TALK_ENDING && talk_flush) talk_flush();  // media.end before the answer plays
-  }
+  if (!talk_yields()) return 0;
+  while (stream_pending()) vTaskDelay(pdMS_TO_TICKS(10));  // S014: calls play in order; streams end or stall
   uint32_t fmt_len, data_len;
   const unsigned char *fmt = chunk(wav, len, "fmt ", &fmt_len), *data = chunk(wav, len, "data", &data_len);
   uint16_t format, channels, bits;
@@ -454,13 +693,9 @@ int adp_board_play(const unsigned char *wav, size_t len, bool *played, void *use
     ESP_LOGW(TAG, "speaker.play: only 16-bit PCM, 1 or 2 channels, 8 to 48 kHz");
     return -1;
   }
-  i2s_std_clk_config_t clk = I2S_STD_CLK_DEFAULT_CONFIG(rate);
-  // Stereo frames with each sample on both channels, as Meta's Muse firmware drives a MAX98357A (Waveshare
-  // S3 1.9): the amplifier's channel strap (SD) then never changes what plays. Volume: speech at full scale
-  // through the amplifier's 9 dB gain was noise on a USB-powered XIAO with jumper wires; 12% was clean.
-  i2s_std_slot_config_t slot = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
-  if (i2s_channel_reconfig_std_clock(spk, &clk) || i2s_channel_reconfig_std_slot(spk, &slot) || i2s_channel_enable(spk))
-    return -1;
+  // Volume: speech at full scale through the amplifier's 9 dB gain was noise on a USB-powered XIAO with jumper
+  // wires; 12% was clean.
+  if (speaker_start(rate)) return -1;
   stop_play = false;
   playing = true;
   adp_eyes_talking(true);
@@ -487,10 +722,7 @@ int adp_board_play(const unsigned char *wav, size_t len, bool *played, void *use
     size_t w;
     i2s_channel_write(spk, out, k * sizeof *out, &w, 1000);
   }
-  static const int16_t silence[256];
-  size_t w;
-  i2s_channel_write(spk, silence, sizeof silence, &w, 100);
-  i2s_channel_disable(spk);
+  speaker_stop();
   playing = false;
   adp_eyes_talking(false);
   *played = !stopped;

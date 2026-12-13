@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Proposed; the owner asked for the work on 2026-12-13 ("do the streaming improve"). Wire names are proposed until an implementation passes the physical test. |
+| Status | Proposed; the owner asked for the work on 2026-12-13 ("do the streaming improve"). Implemented in the SDK and the ESP32 client (F018); physical test pending. Wire names are proposed until an implementation passes it. |
 | Date | 2026-12-13 |
 | Owner | Unassigned |
 | Work | [F018](../backlog/F018-streamed-playback.md); follows [S012](S012-streamed-talk.md) (its decision 6, "speaker stream: not now"); related [S003](S003-encrypted-home-network-connection.md), [S004](S004-wake-phrase-listening.md), [F008](../backlog/F008-esp32-eyes-and-ears.md) |
@@ -123,7 +123,7 @@ A frame or end with any other `id` is ignored: it belongs to a stream the device
 Other limits:
 
 - At most 2 pending calls, and only the newest may be open. So the device holds at most two streams: one playing and one arriving behind it, about 16 s of audio.
-- While a stream is open, the device answers `speaker.play` and `speaker.say` with `denied`. Once every pending stream is complete, a `speaker.play` or `speaker.say` waits for them and then plays, as calls do today.
+- While any stream is pending (open, or ended and not yet answered), the device answers `speaker.play` and `speaker.say` with `denied`. A controller that falls back to `speaker.play` waits for the stream's answer first. (A call that waited behind a pending stream would hold the task that answers it on a small device.)
 - A stream that gets no new audio for 5 s, and has not ended, stops (`{played:false}`), so a controller that broke off does not hold the speaker.
 - A `cancel` for a pending call (the controller gave up on it) stops playback like `stopped`.
 
@@ -132,7 +132,7 @@ Other limits:
 - **Start threshold.** A stream that finds the speaker idle starts when 250 ms of audio (8,000 bytes) is buffered, or when its `media.end` `completed` arrived with less. This absorbs uneven arrival of the first frames.
 - **A stream behind another** plays right after it, with no gap and no threshold, if its audio is there.
 - **Underrun.** When the buffer runs dry before the stream's end, the speaker plays silence and the device waits until 250 ms is buffered again or the end arrives. An underrun counts as speaking: the microphone stays paused and no answer window opens. The device logs how many underruns a stream had.
-- **Pacing.** The controller does not need to pace: the two-stream limit bounds what the device holds. It opens the next stream shortly before the current one ends, as it sends the next `speaker.play` today: the queue wait counts toward the call's timeout.
+- **Pacing.** The two-stream limit bounds what the device holds, but the queue wait counts toward the call's timeout (15 s in the reference hub). So the controller opens the next stream at most about 6 s before the current one ends, and best shortly before, as it sends the next `speaker.play` today. A call that times out is cancelled, and a `cancel` stops every pending stream.
 
 ### The answer window, echo and barge-in
 

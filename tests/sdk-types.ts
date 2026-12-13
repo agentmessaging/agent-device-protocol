@@ -57,4 +57,11 @@ if (bridge.talkFormat) {
   talk.frame(new Uint8Array(3200));
   talk.end();
 }
+const receiver = bridge.playback("a".repeat(48));
+void receiver.ended.then((reason: "completed" | "stopped") => reason);
+receiver.close();
+const playback = c.playStream("lola@host.local", identity().key);
+playback.write(new Uint8Array(8000));
+playback.end();
+void playback.result.then((r) => r.played);
 void bridge.stop();

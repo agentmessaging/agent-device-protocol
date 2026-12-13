@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import WebSocket from "ws";
-import { identity, call, exchange, publishActivity, seal, open, makerBatch, verifyGenuine, checkAbout } from "../packages/sdk/index.mjs";
+import { identity, call, exchange, publishActivity, seal, open, nonce, makerBatch, verifyGenuine, checkAbout } from "../packages/sdk/index.mjs";
 import { ReverseHub } from "../packages/sdk/reverse.mjs";
 import { secureHello, secureFinish } from "../packages/sdk/secure.mjs";
 import { validateSchema, builtinCapabilities, TALK_FORMAT } from "../packages/sdk/capabilities.mjs";
@@ -62,7 +62,7 @@ async function connect(t, { agent = AGENT, pinned = AGENT, display = true, camer
   );
   const forward = (l) => (!secure ? l : l.startsWith("B ") ? Buffer.from(l.slice(2), "hex") : l.slice(2));
   createInterface({ input: child.stdout }).on("line", (l) =>
-    l === "NOAUDIO" || l === "NOTALK" ? refused.push(l) : ws.readyState === WebSocket.OPEN && ws.send(forward(l)),
+    l === "NOAUDIO" || l === "NOTALK" || l === "NOSTREAM" ? refused.push(l) : ws.readyState === WebSocket.OPEN && ws.send(forward(l)),
   );
   ws.on("error", () => {});
   child.on("exit", () => ws.terminate());
@@ -591,4 +591,91 @@ test("S012: the C core offers audio.stream only with the microphone grant, on /v
     exchange(plain.endpoint, plain.owner, plain.deviceKey, { type: "invoke", capability: "audio.stream", args: { enabled: true, format: TALK_FORMAT } }, "result"),
     /403/,
   );
+});
+
+test("S014: the C core plays a stream from the SDK hub, answers it at the end, and keeps its limits", { skip }, async (t) => {
+  const s = await connect(t, { secure: true, speaker: true, isHome: () => true, extra: ["playstream"] });
+  await once(s.hub, "connected");
+  const reg = await call(s.endpoint, s.owner, s.deviceKey);
+  assert.ok(reg.capabilities.includes("speaker.stream"));
+  assert.deepEqual(reg.capabilityDefinitions["speaker.stream"], builtinCapabilities["speaker.stream"]);
+  assert.equal(reg.permissions["speaker.stream"], true);
+  const open = (args = { format: TALK_FORMAT }) => {
+    const id = nonce();
+    const playback = s.hub.playback(s.deviceKey, id);
+    const result = exchange(s.endpoint, s.owner, s.deviceKey, { type: "invoke", capability: "speaker.stream", args }, "result", fetch, id);
+    result.catch(() => {});
+    return Object.assign(playback, { result });
+  };
+  const lines = (prefix) => s.shown.filter((l) => l.startsWith(prefix));
+  const pcm = (n) => Buffer.from(Array.from({ length: n }, (_, i) => i % 251));
+  const sum = (b) => b.reduce((a, x) => a + x, 0);
+
+  // Frames written before the call went wait for it; an odd last byte never goes
+  const a = open();
+  const audio = pcm(10001);
+  a.write(audio);
+  a.end();
+  await until(() => s.shown.includes("SEND"));
+  assert.deepEqual(lines("SOPEN"), ["SOPEN 0"]);
+  assert.deepEqual(lines("SPCM"), [`SPCM 8000 ${sum(audio.subarray(0, 8000))}`, `SPCM 2000 ${sum(audio.subarray(8000, 10000))}`]);
+  // The answer waits until the board says the stream played
+  const raced = await Promise.race([a.result, new Promise((r) => setTimeout(() => r("waiting"), 100))]);
+  assert.equal(raced, "waiting");
+  s.line("P 1");
+  assert.deepEqual((await a.result).value, { played: true });
+
+  // While a stream receives: speaker.play is denied, and so is another stream; two may be pending at most
+  const b = open();
+  await until(() => lines("SOPEN").length === 2);
+  const wav = Buffer.alloc(64);
+  wav.write("RIFF", 0, "latin1");
+  wav.write("WAVE", 8, "latin1");
+  const play = await exchange(s.endpoint, s.owner, s.deviceKey, { type: "invoke", capability: "speaker.play", args: { mime: "audio/wav", data: wav.toString("base64") } }, "result");
+  assert.equal(play.error, "denied");
+  assert.equal((await open().result).error, "denied");
+  b.end();
+  // Ended but not answered yet: still denied, or the board's wait for it would hold the task that answers it
+  await until(() => s.shown.includes("SEND"));
+  const later = await exchange(s.endpoint, s.owner, s.deviceKey, { type: "invoke", capability: "speaker.play", args: { mime: "audio/wav", data: wav.toString("base64") } }, "result");
+  assert.equal(later.error, "denied");
+  const c = open();
+  await until(() => lines("SOPEN").length === 3);
+  assert.equal((await open().result).error, "denied");  // two pending
+  c.stop();
+  await until(() => s.shown.includes("SSTOP"));
+  s.line("P 1");
+  s.line("P 0");
+  assert.deepEqual((await b.result).value, { played: true });
+  assert.deepEqual((await c.result).value, { played: false });
+  s.line("P 1");
+  await until(() => s.refused.includes("NOSTREAM"));
+
+  // A person talking: played:false at once, frames on their way are ignored, the connection stays
+  s.line("K");
+  const d = open();
+  d.write(pcm(4000));
+  assert.deepEqual((await d.result).value, { played: false });
+  s.line("K");
+  assert.equal((await open({ format: "audio/mpeg" }).result).error, "invalid_arguments");
+
+  // A gap in the open stream's sequence closes the connection
+  const e = open();
+  await until(() => lines("SOPEN").length === 5);
+  const ws = s.hub.connections.get(s.deviceKey);
+  ws.send(ws.adpChannel.seal(JSON.stringify({ type: "media.frame", id: e.id, kind: "speaker", sequence: 3, data: "AAA=" })));
+  await once(s.hub, "disconnected");
+  await assert.rejects(e.result);
+});
+
+test("S014: the C core offers speaker.stream only with the speaker, on /v1/secure, when the board streams", { skip }, async (t) => {
+  for (const options of [
+    { secure: true, isHome: () => true, extra: ["playstream"] },
+    { secure: true, speaker: true, isHome: () => true },
+    { speaker: true, extra: ["playstream"] },
+  ]) {
+    const s = await connect(t, options);
+    await once(s.hub, "connected");
+    assert.ok(!(await call(s.endpoint, s.owner, s.deviceKey)).capabilities.includes("speaker.stream"));
+  }
 });
