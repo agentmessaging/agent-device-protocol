@@ -277,6 +277,9 @@ static bool session(adp_t *adp, const char *uri) {
 #if CONFIG_ADP_STREAM_TALK
   talk_adp = NULL;
   if (adp->microphone) adp_board_talk_lost();  // a talk that broke is never resent (S012)
+#if CONFIG_ADP_DOCTOR
+  ESP_LOGI(TAG, "Session task: %u bytes of stack never used", (unsigned)uxTaskGetStackHighWaterMark(NULL));
+#endif
 #endif
   esp_websocket_client_destroy(client);
   frame_t f;

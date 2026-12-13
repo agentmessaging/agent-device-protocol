@@ -10,6 +10,7 @@ void adp_vad_restart(adp_vad_t *v) {
   v->speech = 0;
   v->quiet_ms = 0;
   v->since = 0;
+  v->run = 0;
 }
 
 void adp_vad_highpass(adp_vad_t *v, int16_t *s, int n) {
@@ -46,6 +47,7 @@ int adp_vad_frame(adp_vad_t *v, const int16_t *s, int nobody_ms) {
   v->quiet_db = quiet;
   // The first 300 ms only learn the room
   bool speech = v->frames > 10 && db > quiet + ADP_VAD_ABOVE_DB && db > ADP_VAD_MIN_DB;
+  v->run = speech ? v->run + 1 : 0;
   if (speech) {
     // A click or a short noise is not a person talking
     if (++v->speech >= (v->min_speech ? v->min_speech : ADP_VAD_MIN_SPEECH)) v->spoke = true;
@@ -55,4 +57,9 @@ int adp_vad_frame(adp_vad_t *v, const int16_t *s, int nobody_ms) {
   }
   if (!v->spoke && v->since * 30 >= nobody_ms) return ADP_VAD_NOBODY;
   return ADP_VAD_GOING;
+}
+
+int adp_vad_stream_from(const adp_vad_t *v, int end) {
+  int from = end - v->run * ADP_VAD_FRAME - 16000 / 2;
+  return from > 0 ? from : 0;
 }

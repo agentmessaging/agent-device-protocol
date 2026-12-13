@@ -34,8 +34,8 @@ const speak = (seconds, pause = 0.2) => {
   return parts;
 };
 const run = (parts, nobody = 5000) => {
-  const [result, ms] = execFileSync(bin, [String(nobody)], { input: audio(parts) }).toString().trim().split(" ");
-  return { result, seconds: Number(ms) / 1000 };
+  const [result, ms, spoke, from] = execFileSync(bin, [String(nobody)], { input: audio(parts) }).toString().trim().split(" ");
+  return { result, seconds: Number(ms) / 1000, spoke: Number(spoke) / 1000, from: Number(from) / 1000 };
 };
 
 test("ends one second after the person stops talking", { skip }, () => {
@@ -45,7 +45,7 @@ test("ends one second after the person stops talking", { skip }, () => {
 });
 
 test("sends nothing when nobody talks", { skip }, () => {
-  assert.deepEqual(run([[8, -55, "noise"]]), { result: "nobody", seconds: 5.01 });
+  assert.deepEqual(run([[8, -55, "noise"]]), { result: "nobody", seconds: 5.01, spoke: -0.001, from: -0.001 });
 });
 
 test("one freak quiet frame does not turn the room into speech", { skip }, () => {
@@ -92,4 +92,12 @@ test("a quiet voice at arm's length still counts", { skip }, () => {
 
 test("a click is not a person talking", { skip }, () => {
   assert.equal(run([[1, -80, "noise"], [0.06, -30, "noise"], [6, -80, "noise"]]).result, "nobody");
+});
+
+test("S012: a click long before the speech does not start the stream early", { skip }, () => {
+  // A click at 0.4 s, then the person speaks at 2.26 s: the stream holds at most 500 ms before the speech
+  const r = run([[0.4, -80, "noise"], [0.06, -30, "noise"], [1.8, -80, "noise"], ...speak(2), [3, -80, "noise"]]);
+  assert.equal(r.result, "done");
+  assert.ok(r.from >= 2.26 - 0.5 - 0.03, JSON.stringify(r));
+  assert.ok(r.spoke - r.from <= 0.5 + 0.15 + 0.03, JSON.stringify(r));
 });

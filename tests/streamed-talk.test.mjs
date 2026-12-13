@@ -2,8 +2,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { identity, seal, open, nonce } from "../packages/sdk/index.mjs";
-import { DeviceConnection, TALK_LIMITS } from "../packages/sdk/reverse.mjs";
+import { identity, seal, open, nonce, exchange } from "../packages/sdk/index.mjs";
+import v8 from "node:v8";
+import vm from "node:vm";
+import { DeviceConnection, TALK_LIMITS, Talk } from "../packages/sdk/reverse.mjs";
 import { Controller } from "../packages/sdk/controller.mjs";
 import { builtinCapabilities, TALK_FORMAT, validateArguments, checkTalkStream } from "../packages/sdk/capabilities.mjs";
 
@@ -23,7 +25,7 @@ const wav = () => {
 };
 
 // A device that answers discovery and audio.stream itself: the SDK has no device app that streams
-function fakeDevice({ owner, device, offer, setFormat }) {
+function fakeDevice({ owner, device, offer, setFormat, hang }) {
   const challenges = new Set();
   return async (method, body) => {
     if (method === "challenge") {
@@ -55,6 +57,7 @@ function fakeDevice({ owner, device, offer, setFormat }) {
       };
     let value = { status: "ok" };
     if (cmd.capability === "audio.stream") {
+      if (hang?.()) return new Promise(() => {});
       setFormat(cmd.args.enabled ? cmd.args.format : null);
       value = cmd.args.enabled ? { enabled: true, format: cmd.args.format } : { enabled: false };
     }
@@ -62,7 +65,7 @@ function fakeDevice({ owner, device, offer, setFormat }) {
   };
 }
 
-async function setup(t, { offer = true, secure = true, transcribeStream, transcribe = () => "whole clip" } = {}) {
+async function setup(t, { offer = true, secure = true, transcribeStream, transcribe = () => "whole clip", hang } = {}) {
   const events = [],
     failures = [];
   const c = new Controller({ onEvent: (e) => events.push(e) }),
@@ -84,7 +87,7 @@ async function setup(t, { offer = true, secure = true, transcribeStream, transcr
     getPeer: () => peer,
     secure,
     retryMinMs: 50,
-    adapter: fakeDevice({ owner, device, offer, setFormat: (f) => connection.setTalkFormat(f) }),
+    adapter: fakeDevice({ owner, device, offer, hang, setFormat: (f) => connection.setTalkFormat(f) }),
   });
   t.after(async () => {
     await connection.stop();
@@ -93,7 +96,7 @@ async function setup(t, { offer = true, secure = true, transcribeStream, transcr
   await connection.ready;
   await waitFor(() => c.inventory(AGENT).every((d) => d.verified));
   await waitFor(() => connection.eventChallenge);
-  return { c, hub, connection, events, failures, talks, device };
+  return { c, hub, connection, events, failures, talks, device, owner, origin };
 }
 const pcm = (n, at = 0) => Buffer.from(Array.from({ length: n }, (_, i) => (i + at) % 256));
 const inputs = (events) => events.filter((e) => e.type === "device.input");
@@ -108,6 +111,32 @@ test("audio.stream is a built-in capability: a boolean, and the one PCM format",
   assert.throws(() => validateArguments(args, { enabled: true, format: "audio/opus" }));
   assert.throws(() => validateArguments(args, { format: TALK_FORMAT }));
   assert.throws(() => checkTalkStream({ enabled: true }));
+});
+
+test("a talk of 320,000 two-byte frames stays in one buffer, and its size is a counter", async () => {
+  v8.setFlagsFromString("--expose-gc");
+  const collect = vm.runInNewContext("gc");
+  const gc = () => (collect(), collect());
+  gc();
+  const before = process.memoryUsage();
+  const talk = new Talk({ id: nonce(), format: TALK_FORMAT, device: "d", stop: () => {} });
+  for (let i = 0; i < 320000; i++) talk.push(Buffer.from([i & 255, 1]));
+  gc();
+  const after = process.memoryUsage();
+  const grew = after.heapUsed + after.arrayBuffers - before.heapUsed - before.arrayBuffers;
+  assert.ok(grew < 1.2e6, `grew ${grew} bytes`);
+  const started = performance.now();
+  for (let i = 0; i < 100000; i++) assert.equal(talk.bytes, 640000);
+  assert.ok(performance.now() - started < 200);
+  talk.finish("completed");
+  // Still readable from the start, by any number of readers
+  for (let r = 0; r < 2; r++) {
+    const slices = [];
+    for await (const slice of talk) slices.push(slice);
+    assert.equal(Buffer.concat(slices).length, 640000);
+    assert.equal(slices[0][2], 1);
+  }
+  assert.equal((await talk.ended).pcm.length, 640000);
 });
 
 test("the controller turns streaming on over /v1/secure, and the host hears the frames as they arrive", async (t) => {
@@ -246,7 +275,7 @@ test("no streaming over a plain connection", async (t) => {
   await new Promise((r) => setTimeout(r, 200));
   assert.equal(s.connection.talkFormat, null);
   assert.throws(() => s.connection.setTalkFormat(TALK_FORMAT), /secure/);
-  await assert.rejects(s.c.invoke(AGENT, s.device.key, "audio.stream", { enabled: true, format: TALK_FORMAT }), /403/);
+  await assert.rejects(s.c.setTalkStream(AGENT, s.device.key, true), /403/);
   assert.throws(() => s.connection.talk(), /off/);
 });
 
@@ -373,4 +402,37 @@ test("a talk that does not end in time closes the connection", async (t) => {
   TALK_LIMITS.maxMs = 200;
   t.after(() => (TALK_LIMITS.maxMs = max));
   await breaks(t, (s) => s.connection.talk().frame(pcm(4)));
+});
+
+test("an agent's call cannot switch streaming; only the controller can", async (t) => {
+  const s = await setup(t, { transcribeStream: async () => "never" });
+  await waitFor(() => s.connection.talkFormat);
+  await assert.rejects(s.c.invoke(AGENT, s.device.key, "audio.stream", { enabled: false }), /set by the controller/);
+  assert.equal(s.connection.talkFormat, TALK_FORMAT);
+  await s.c.setTalkStream(AGENT, s.device.key, false);
+  assert.equal(s.connection.talkFormat, null);
+});
+
+test("an audio.stream call that gets no answer closes the connection", async (t) => {
+  let hang = false;
+  const s = await setup(t, { hang: () => hang });
+  hang = true;
+  const closed = once(s.connection, "disconnected");
+  const fetcher = (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(200) });
+  await assert.rejects(
+    exchange({ reverse: s.origin }, s.owner, s.device.key, { type: "invoke", capability: "audio.stream", args: { enabled: true, format: TALK_FORMAT } }, "result", fetcher),
+  );
+  await closed;
+});
+
+test("text heard before the device's end waits for it: a talk revoked at the end gives none", async (t) => {
+  const s = await setup(t, { transcribeStream: async () => "said too early" });
+  await waitFor(() => s.connection.talkFormat);
+  const talk = s.connection.talk();
+  talk.frame(pcm(3200));
+  await new Promise((r) => setTimeout(r, 100));  // transcribeStream has returned by now
+  assert.equal(inputs(s.events).length, 0);
+  talk.end("revoked");
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(inputs(s.events).length, 0);
 });
