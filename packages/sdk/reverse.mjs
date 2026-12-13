@@ -283,8 +283,9 @@ export class ReverseHub extends EventEmitter {
       const talkSetting = command?.type === "invoke" && command.capability === "audio.stream";
       // S012: streamed talk only inside /v1/secure, decided by the path the connection came in on
       if (talkSetting && !secure) throw Object.assign(new Error("Streamed talk needs /v1/secure"), { code: "secure_only" });
-      const result = await rpc(method, body, signal);
-      if (talkSetting && result.status === 200) {
+      // Read as the answer arrives, before any later message: the device may open a talk right after it
+      const watch = (result) => {
+        if (!talkSetting || result.status !== 200) return;
         try {
           const answer = open(result.body, key);
           if (answer.type === "result" && answer.id === command.id && answer.ok === true)
@@ -293,10 +294,10 @@ export class ReverseHub extends EventEmitter {
                 ? TALK_FORMAT
                 : null;
         } catch {}
-      }
-      return result;
+      };
+      return rpc(method, body, signal, watch);
     };
-    const rpc = (method, body, signal) =>
+    const rpc = (method, body, signal, watch) =>
       new Promise((resolve, reject) => {
         if (!authenticated || pending.size >= 8 || signal?.aborted) {
           reject(new Error("Device unavailable or busy"));
@@ -317,7 +318,7 @@ export class ReverseHub extends EventEmitter {
           pending.delete(id);
           error ? reject(error) : resolve(value);
         };
-        pending.set(id, { finish });
+        pending.set(id, { finish, watch });
         signal?.addEventListener("abort", cancel, { once: true });
         try {
           send(ws, { type: "rpc", id, method, body });
@@ -430,9 +431,10 @@ export class ReverseHub extends EventEmitter {
         if (message.type === "rpc.result") {
           if (!hex(message.id) || !Number.isInteger(message.status))
             throw new Error("Invalid RPC result");
-          pending
-            .get(message.id)
-            ?.finish(null, { status: message.status, body: message.body });
+          const entry = pending.get(message.id),
+            result = { status: message.status, body: message.body };
+          entry?.watch?.(result);
+          entry?.finish(null, result);
           return;
         }
         if (message.type === "media.frame" || message.type === "media.end") {
