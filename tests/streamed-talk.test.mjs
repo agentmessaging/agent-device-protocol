@@ -147,9 +147,10 @@ test("the controller turns streaming on over /v1/secure, and the host hears the 
     transcribeStream: async (talk, context) => {
       assert.equal(context.agent, AGENT);
       assert.equal(talk.format, TALK_FORMAT);
-      for await (const frame of talk) {
-        heardFrames.push(frame);
-        if (heardFrames.length === 2) release();
+      // A read yields everything that arrived since the last one, so count bytes, not slices
+      for await (const slice of talk) {
+        heardFrames.push(slice);
+        if (Buffer.concat(heardFrames).length >= 6400) release();
       }
       return { text: " hello from the stream " };
     },
