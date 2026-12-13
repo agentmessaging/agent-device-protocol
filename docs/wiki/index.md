@@ -22,6 +22,7 @@ Updated: 2026-12-04. Proposed work below is **not implemented** by these documen
 - [S009 — Animation of what a face shows](specs/S009-face-animation.md): optional `animation` (none, pulse, bounce, fade, shake, float, rise) on `display.expression` and `display.text`, from the device's list; accepted, SDK implemented.
 - [S010 — Pictures and video on a device's face](specs/S010-pictures-and-video-on-a-face.md): `display.image` for a while on a face, and `display.video`, a short MJPEG clip; accepted, SDK implemented.
 - [S011 — What a device is, and proof that it is genuine](specs/S011-device-identity-and-genuine-proof.md): optional `about`, a batch-key proof of genuine hardware that does not identify one device, and a serial number the owner can share; accepted, implemented in the SDK, reference controller and ESP32.
+- [S012 — Streaming what a person says while they talk](specs/S012-streamed-talk.md): capability `audio.stream`, a signed `audio.start` and `media.frame`/`media.end` inside `/v1/secure`, end of turn by streaming speech-to-text with the device as backstop, barge-in and failure cases; draft.
 
 ## Work items
 
@@ -37,6 +38,7 @@ Updated: 2026-12-04. Proposed work below is **not implemented** by these documen
 - [F009 — Wake phrase listening](backlog/F009-wake-phrase-listening.md): P2, proposed; "Hey Bruce" and "Hey Lola" models, the board and the kiosk; depends on S004 and F008.
 - [F013 — Expressive eyes for the toy](backlog/F013-expressive-eyes.md): P2, in progress; the conversation's emotions on the toy's eyes, decided by the agent; depends on S007 and a faster eyes board.
 - [F014 — What a device is, and proof that it is genuine](backlog/F014-device-identity.md): P3, done; checked on the physical toy.
+- [F016 — Stream what a person says while they talk](backlog/F016-streamed-talk.md): P2, proposed; depends on S003, S004 and F008.
 
 ## Sources
 
