@@ -24,6 +24,7 @@ Updated: 2026-12-04. Proposed work below is **not implemented** by these documen
 - [S011 — What a device is, and proof that it is genuine](specs/S011-device-identity-and-genuine-proof.md): optional `about`, a batch-key proof of genuine hardware that does not identify one device, and a serial number the owner can share; accepted, implemented in the SDK, reference controller and ESP32.
 - [S012 — Streaming what a person says while they talk](specs/S012-streamed-talk.md): capability `audio.stream`, a signed `audio.start` and `media.frame`/`media.end` inside `/v1/secure`, end of turn by streaming speech-to-text with the device as backstop, barge-in by button and failure cases; accepted, implemented in the SDK and ESP32 client, physical test pending.
 - [S013 — What opened a talk](specs/S013-what-opened-a-talk.md): optional `openedBy` (`wake_phrase`, `talk_button`, `follow_up`) on `audio` and `audio.start`, a device claim that lets a controller skip its addressee check for a talk the person opened on purpose; accepted, implemented in the SDK and ESP32 client, physical test pending.
+- [S014 — Streamed playback](specs/S014-streamed-playback.md): capability `speaker.stream`, answer audio as PCM `media.frame`s inside `/v1/secure`, played after a 250 ms buffer; the signed result `{played}` at the end; proposed.
 
 ## Work items
 
@@ -41,6 +42,7 @@ Updated: 2026-12-04. Proposed work below is **not implemented** by these documen
 - [F014 — What a device is, and proof that it is genuine](backlog/F014-device-identity.md): P3, done; checked on the physical toy.
 - [F016 — Stream what a person says while they talk](backlog/F016-streamed-talk.md): P2, in progress (SDK and ESP32 done, physical test pending); depends on S003, S004 and F008.
 - [F017 — Say what opened a talk](backlog/F017-what-opened-a-talk.md): P2, in progress (SDK and ESP32 done, physical test pending); depends on S004 and S012.
+- [F018 — Play the answer while it is made](backlog/F018-streamed-playback.md): P2, ready; depends on S003, S012 and F008.
 
 ## Sources
 
