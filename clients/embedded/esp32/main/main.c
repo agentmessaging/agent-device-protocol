@@ -36,7 +36,7 @@ int adp_net_add(const char *ssid, const char *password, int *count, void *user);
 int adp_net_remove(const char *ssid, bool *removed, int *count, void *user);
 int adp_net_list(char names[][33], char current[33], char setup[16], void *user);          // board_audio.c
 int adp_board_play(const unsigned char *wav, size_t len, bool *played, void *user);
-bool adp_board_take_talk(unsigned char **wav, size_t *len);
+bool adp_board_take_talk(unsigned char **wav, size_t *len, const char **opened_by);
 #include "talk.h"
 int adp_board_snapshot(unsigned char **jpeg, size_t *len, void *user);
 #endif
@@ -180,7 +180,7 @@ static bool talk_pump(void) {
   size_t out_len;
   adp_board_talk_allow(adp->talk_on);
   if (adp_board_talk_state() == ADP_TALK_WANTED && adp->talk_on && adp_event_ready(adp) && adp_board_talk_claim()) {
-    if (adp_talk_start(adp, &out, &out_len) || !talk_send(out, out_len)) return false;
+    if (adp_talk_start(adp, adp_board_talk_opened_by(), &out, &out_len) || !talk_send(out, out_len)) return false;
     ESP_LOGI(TAG, "Talk: streaming");
   }
   if (!*adp->talk_id) return true;
@@ -261,8 +261,9 @@ static bool session(adp_t *adp, const char *uri) {
     unsigned char *wav, *out;
     size_t wav_len, out_len;
     bool out_binary;
-    if (adp->microphone && !*adp->talk_id && adp_event_ready(adp) && adp_board_take_talk(&wav, &wav_len)) {
-      if (!adp_audio(adp, wav, wav_len, &out, &out_len, &out_binary)) {
+    const char *opened_by;
+    if (adp->microphone && !*adp->talk_id && adp_event_ready(adp) && adp_board_take_talk(&wav, &wav_len, &opened_by)) {
+      if (!adp_audio(adp, wav, wav_len, opened_by, &out, &out_len, &out_binary)) {
         esp_websocket_client_send_bin(client, (const char *)out, out_len, pdMS_TO_TICKS(5000 + out_len / 50));
         free(out);
       }

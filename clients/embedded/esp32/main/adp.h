@@ -138,14 +138,15 @@ int adp_receive(adp_t *adp, const unsigned char *data, size_t len, bool binary, 
 bool adp_event_ready(const adp_t *adp);
 // What a person said, as the signed audio event (reverse.md): a WAV of 44 to ADP_MAX_AUDIO bytes. Needs
 // the microphone grant and an encrypted connection (a plain home network connection may not carry it), and no open
-// streamed talk (S012).
+// streamed talk (S012). opened_by (S013): "wake_phrase", "talk_button", "follow_up", or NULL to leave it out.
 // *out is the message to send, encrypted when secure. Returns -1 when it cannot be sent now.
-int adp_audio(adp_t *adp, const unsigned char *wav, size_t len, unsigned char **out, size_t *out_len, bool *out_binary);
+int adp_audio(adp_t *adp, const unsigned char *wav, size_t len, const char *opened_by, unsigned char **out,
+              size_t *out_len, bool *out_binary);
 // S012 streamed talk, each message encrypted into *out. adp_talk_start sends the signed audio.start (needs
 // talk_on, the microphone grant, adp_event_ready() and no open stream); adp_talk_frame one media.frame of 2 to
 // ADP_TALK_FRAME bytes of PCM (an even number); adp_talk_end the media.end with "completed", "stopped",
 // "revoked" or "hardware_unavailable". Each returns -1 when it cannot be sent.
-int adp_talk_start(adp_t *adp, unsigned char **out, size_t *out_len);
+int adp_talk_start(adp_t *adp, const char *opened_by, unsigned char **out, size_t *out_len);
 int adp_talk_frame(adp_t *adp, const unsigned char *pcm, size_t len, unsigned char **out, size_t *out_len);
 int adp_talk_end(adp_t *adp, const char *reason, unsigned char **out, size_t *out_len);
 // S003 key schedule: both direction keys from the X25519 result and the decoded hello and accept bodies.

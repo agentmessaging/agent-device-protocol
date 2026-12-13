@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Accepted (owner, 2026-12-13) |
+| Status | Accepted (owner, 2026-12-13); implemented in the SDK and the ESP32 client (F017), physical test pending |
 | Date | 2026-12-13 |
 | Owner | Unassigned |
 | Work | [F017](../backlog/F017-what-opened-a-talk.md); related [S004](S004-wake-phrase-listening.md), [S012](S012-streamed-talk.md) |
@@ -63,10 +63,10 @@ A controller MAY skip its addressee check for `wake_phrase` and `talk_button`. I
 
 On a computer:
 
-- [ ] The SDK hub accepts `openedBy` on `audio` and `audio.start`, closes the connection on any other value, and gives the value to the host on the `Talk`, the clip, the speech-to-text context and `device.input`.
-- [ ] A talk without the field reaches the host without `openedBy`.
-- [ ] `DeviceConnection.audio()` and `DeviceConnection.talk()` send it when asked, and refuse a value outside the list.
-- [ ] The ESP32 client sends `wake_phrase`, `talk_button` or `follow_up` from the path that started the recording, on both the whole clip and the stream.
+- [x] The SDK hub accepts `openedBy` on `audio` and `audio.start`, closes the connection on any other value, and gives the value to the host on the `Talk`, the clip, the speech-to-text context and `device.input`.
+- [x] A talk without the field reaches the host without `openedBy`.
+- [x] `DeviceConnection.audio()` and `DeviceConnection.talk()` send it when asked, and refuse a value outside the list.
+- [x] The ESP32 client sends `wake_phrase`, `talk_button` or `follow_up` from the path that started the recording, on both the whole clip and the stream.
 
 On the toy (physical test, after the controller uses the field): a wake-phrase talk answers without the check; a follow-up talk keeps it.
 

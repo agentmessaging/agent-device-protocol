@@ -205,14 +205,17 @@ int main(int argc, char **argv) {
     size_t len = strcspn(line, "\n");
     const unsigned char *data = (unsigned char *)line;
     bool binary = false;
-    if (line[0] == 'A' && line[1] == ' ') {  // the person talked: send a WAV of this many bytes
-      size_t n = strtoul(line + 2, NULL, 10);
+    if (line[0] == 'A' && line[1] == ' ') {  // the person talked: send a WAV of this many bytes, then what opened it
+      line[len] = 0;
+      char *rest;
+      size_t n = strtoul(line + 2, &rest, 10);
+      const char *opened_by = *rest == ' ' ? rest + 1 : NULL;
       unsigned char *wav = calloc(1, n > 44 ? n : 44), *out;
       size_t out_len;
       bool out_binary;
       memcpy(wav, "RIFF", 4);
       memcpy(wav + 8, "WAVE", 4);
-      if (adp_audio(&adp, wav, n, &out, &out_len, &out_binary)) {
+      if (adp_audio(&adp, wav, n, opened_by, &out, &out_len, &out_binary)) {
         puts("NOAUDIO");
       } else {
         putchar('B');
@@ -229,7 +232,7 @@ int main(int argc, char **argv) {
       unsigned char *out = NULL, pcm[ADP_TALK_FRAME + 2];
       size_t out_len = 0, n = line[0] == 'F' ? strtoul(line + 2, NULL, 10) : 0;
       for (size_t i = 0; i < sizeof pcm; i++) pcm[i] = (unsigned char)i;
-      int rc = line[0] == 'S'   ? adp_talk_start(&adp, &out, &out_len)
+      int rc = line[0] == 'S'   ? adp_talk_start(&adp, line[1] == ' ' ? line + 2 : NULL, &out, &out_len)
                : line[0] == 'F' ? adp_talk_frame(&adp, pcm, n > sizeof pcm ? sizeof pcm : n, &out, &out_len)
                                 : adp_talk_end(&adp, line + 2, &out, &out_len);
       if (rc) {

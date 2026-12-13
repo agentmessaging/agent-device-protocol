@@ -19,6 +19,7 @@ bool adp_board_talk_claim(void);             // WANTED -> OPEN, just before audi
 // Up to max buffered bytes: whole frames while recording, the rest once ENDING. *ended: ENDING and nothing left.
 size_t adp_board_talk_read(unsigned char *pcm, size_t max, bool *ended);
 const char *adp_board_talk_reason(void);     // why it ended, once ENDING
+const char *adp_board_talk_opened_by(void);  // S013: "wake_phrase", "talk_button" or "follow_up" for this talk
 void adp_board_talk_done(void);              // ENDING -> IDLE, after media.end
 void adp_board_talk_stop(void);              // the controller sent media.stop
 void adp_board_talk_lost(void);              // the connection closed

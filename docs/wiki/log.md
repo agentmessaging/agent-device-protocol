@@ -107,3 +107,7 @@ The owner decided S012's open questions: button barge-in only, no echo canceller
 ## 2026-12-13 — S013 what opened a talk
 
 With streamed talk the text is ready about 0.1 s after the person stops, but the controller's check that the words are for the agent then holds the first answer audio for 0.8 to 2.7 s. The device consumes the wake phrase, so the text lacks the agent's name. The owner decided that a talk opened by the wake phrase (or the talk button) may skip the check; a follow-up talk keeps it. [S013](specs/S013-what-opened-a-talk.md) adds an optional, signed `openedBy` (`wake_phrase`, `talk_button`, `follow_up`) to `audio` and `audio.start`; missing means `follow_up`. [F017](backlog/F017-what-opened-a-talk.md) holds the work. Documentation only.
+
+## 2026-12-13 — S013 implemented in the SDK and ESP32 client
+
+[F017](backlog/F017-what-opened-a-talk.md): the SDK hub accepts `openedBy` on `audio` and `audio.start` and closes the connection on any other value; the controller passes it to `transcribe`/`transcribeStream` and on `device.input`; `DeviceConnection` sends it. The ESP32 client sets it from the path that started the recording. Evidence: SDK tests and the host-compiled ESP32 core against the SDK hub; an ESP-IDF 5.5 build for the XIAO ESP32-S3 Sense. Not yet run on a board.

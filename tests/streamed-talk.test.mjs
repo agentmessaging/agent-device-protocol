@@ -437,3 +437,54 @@ test("text heard before the device's end waits for it: a talk revoked at the end
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(inputs(s.events).length, 0);
 });
+
+// S013: what opened a talk
+test("openedBy reaches the host on a stream: the Talk, the context and device.input", async (t) => {
+  const seen = [];
+  const s = await setup(t, {
+    transcribeStream: async (talk, context) => {
+      seen.push([talk.openedBy, context.openedBy]);
+      await talk.ended;
+      return "opened by the phrase";
+    },
+  });
+  await waitFor(() => s.connection.talkFormat);
+  const talk = s.connection.talk({ openedBy: "wake_phrase" });
+  talk.frame(pcm(3200));
+  talk.end();
+  await waitFor(() => inputs(s.events).length === 1);
+  assert.deepEqual(seen, [["wake_phrase", "wake_phrase"]]);
+  assert.equal(inputs(s.events)[0].openedBy, "wake_phrase");
+  // Without it, nothing is added: the host treats the talk as follow_up
+  await waitFor(() => s.connection.eventChallenge);
+  const plain = s.connection.talk();
+  plain.frame(pcm(2));
+  plain.end();
+  await waitFor(() => inputs(s.events).length === 2);
+  assert.deepEqual(seen[1], [undefined, undefined]);
+  assert.equal("openedBy" in inputs(s.events)[1], false);
+});
+
+test("openedBy reaches the host on a whole clip", async (t) => {
+  const contexts = [];
+  const s = await setup(t, { offer: false, transcribe: (_audio, context) => (contexts.push(context), "a clip") });
+  await s.connection.audio(wav(), { openedBy: "talk_button" });
+  await waitFor(() => inputs(s.events).length === 1);
+  assert.equal(contexts[0].openedBy, "talk_button");
+  assert.equal(inputs(s.events)[0].openedBy, "talk_button");
+  await waitFor(() => s.connection.eventChallenge);
+  await s.connection.audio(wav(), { openedBy: "follow_up" });
+  await waitFor(() => inputs(s.events).length === 2);
+  assert.equal(inputs(s.events)[1].openedBy, "follow_up");
+});
+
+test("an openedBy outside the list is refused by the device side and closes the hub's connection", async (t) => {
+  const s = await setup(t, { offer: false });
+  await assert.rejects(s.connection.audio(wav(), { openedBy: "loud" }), /openedBy/);
+  assert.throws(() => s.connection.talk({ openedBy: "loud" }), /openedBy/);
+  // A device that signs it anyway
+  const closed = once(s.connection, "disconnected");
+  s.connection.sendEvent("audio", { data: wav().toString("base64"), openedBy: "loud" }).catch(() => {});
+  await closed;
+  assert.equal(inputs(s.events).length, 0);
+});
