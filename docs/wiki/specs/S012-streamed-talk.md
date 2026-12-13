@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Accepted (owner, 2026-12-13); implementation in F016 |
 | Date | 2026-12-13 |
 | Owner | Unassigned |
 | Work | [F016](../backlog/F016-streamed-talk.md); related [S003](S003-encrypted-home-network-connection.md), [S004](S004-wake-phrase-listening.md), [F008](../backlog/F008-esp32-eyes-and-ears.md) |
@@ -53,8 +53,8 @@ Included:
 Not included:
 
 - Speech to text on the device. A microcontroller cannot run a good model.
-- Opus. See [PCM or Opus](#pcm-or-opus) and the open decisions.
-- Streaming the answer audio as frames to the device. The existing `speaker.play` queue already plays one sentence while the next one is made. See the open decisions.
+- Opus. See [PCM or Opus](#pcm-or-opus) and [Decisions](#decisions).
+- Streaming the answer audio as frames to the device. The existing `speaker.play` queue already plays one sentence while the next one is made. See [Decisions](#decisions).
 - Streaming over a plain connection (`/v1/connect`), over Tailscale or over the HTTP media profile.
 
 Compatibility:
@@ -161,7 +161,7 @@ The device opens a stream only in the windows where it may record today ([S004](
 Both sides decide. The first one wins.
 
 - **The controller's speech-to-text (fast path).** A streaming service reports an end of turn about 0.2 to 0.5 s after the person stops (vendor claims). The controller starts the answer at once. It does not have to stop the device for this.
-- **The device's silence detection (backstop).** The device keeps its own rule (S004: a silence between 0.6 and 2 seconds; the reference firmware uses 1.0 s). It ends the stream with `media.end` `completed`. If the controller has no end of turn yet, it asks its service for the final text at once (for example a manual commit).
+- **The device's silence detection (backstop).** The device keeps its own rule (S004: a silence between 0.6 and 2 seconds; the reference firmware's value is a setting, `ADP_VAD_QUIET_END_MS`: 1.0 s by default, 0.7 s in the XIAO ESP32-S3 Sense profile). It ends the stream with `media.end` `completed`. If the controller has no end of turn yet, it asks its service for the final text at once (for example a manual commit).
 - **The controller stops a long stream.** The device's silence detection can fail in a loud room (TV, music) and run to 20 seconds. The controller sends `media.stop` when its service has ended the turn and has heard no new words for 1 second.
 
 If the service ends the turn too early (the person only paused), the device still streams until its own silence ends the talk. The controller can join the later words to the turn (see the controller section).
@@ -174,7 +174,7 @@ Today a device stops playback when a person starts talking, and returns `{played
 
 - **Talk button.** Every device: a press stops playback and opens a stream as usual.
 - **Wake phrase during playback.** Only a device with echo cancellation (S004 already says this). The detection stops playback and opens a stream.
-- **Speech during playback, without the wake phrase.** Only a device with echo cancellation. This makes the S004 answer window start when playback starts, not when it ends. The recording sign is on while the device plays. The device opens a stream only when it hears speech that is not its own output. This is an amendment to S004 and needs the owner's decision (see the open decisions).
+- **Speech during playback, without the wake phrase.** Only a device with echo cancellation. This makes the S004 answer window start when playback starts, not when it ends. The recording sign is on while the device plays. The device opens a stream only when it hears speech that is not its own output. This would be an amendment to S004. Not now: see [Decisions](#decisions), 1.
 
 The decision to barge in is always made on the device. A device never streams during playback to let the controller decide, because that would upload the room while the device speaks and would send the agent's own voice to speech-to-text.
 
@@ -297,13 +297,15 @@ This part is not protocol. It describes how one controller, AI Maestro, uses the
 8. Log the time from end of speech to final text, and to the first `speaker.play`, so the test plan can read it.
 9. Faster answer audio: streaming text to speech, and the first clause as its own `speaker.play`.
 
-## Open decisions
+## Decisions
 
-1. **Barge-in without the wake phrase.** Should a device with echo cancellation open its answer window when playback starts (the S004 amendment above)? It shows the recording sign while the device speaks. Blocks only case 11 and that amendment.
-2. **Echo cancellation on the XIAO ESP32-S3.** Is it worth testing an echo canceller (for example Espressif's audio front end) next to the wake phrase detector? Its CPU and memory cost are not measured. Without it, barge-in is by button only.
-3. **Resend after a Wi-Fi drop.** Should a device be allowed to resend a talk that broke mid-stream as one `audio` event within 10 seconds, with the stream's `id` so the controller can skip a duplicate? Today's rule says a reconnect never resubmits a capture. This spec keeps that rule.
-4. **Streaming without S003.** Should Linux kiosks on Tailscale (`/v1/connect`) stream too? They would need a signature on each frame, or a decision that Tailscale's encryption is enough. This spec allows `/v1/secure` only.
-5. **Opus.** Add an Opus format later for slow uplinks behind a relay? It needs a CPU measurement on the board and a decoder on the controller.
-6. **Speaker stream.** Is a stream of answer audio to the device (frames while speech is made) worth a second spec, after this one is measured?
-7. **Which service first.** ElevenLabs realtime (the controller already uses ElevenLabs for batch hearing) or another vendor with stronger end-of-turn detection (Deepgram Flux, AssemblyAI)? This is a controller choice, but the latency targets depend on it. The ElevenLabs note that "transcript processing starts after the first 2 seconds of audio" must be measured with short questions first.
-8. **Device silence while streaming.** Should a streaming device shorten its own silence backstop (for example to 0.8 s)? It makes the backstop faster but can cut a slow speaker short. This spec keeps the S004 range.
+The owner decided the open questions on 2026-12-13, and approved the implementation.
+
+1. **Barge-in without the wake phrase: not now.** There is no answer window during playback. Barge-in is by the talk button only (and by the wake phrase only on a device with echo cancellation, as S004 already says). The S004 amendment above is not adopted; case 11 waits for an echo canceller.
+2. **Echo cancellation on the XIAO ESP32-S3: later.** Not part of this work.
+3. **Resend after a Wi-Fi drop: no.** The current rule stays: a reconnect never resubmits a capture. A talk that breaks mid-stream is lost and the person says it again.
+4. **Streaming without S003: no.** Streaming runs only on `/v1/secure`.
+5. **Format: 16 kHz mono s16le PCM only.** Opus can come later as a new format string in the `audio.stream` enum.
+6. **Speaker stream: not now.** The answer comes back with the existing `speaker.play` queue.
+7. **Which speech-to-text service: a controller matter.** The protocol names no vendor. (The first controller plans to use a streaming service it already uses for batch hearing; that choice lives in its own repository.)
+8. **Device silence while streaming: unchanged.** The device keeps its configured backstop (`ADP_VAD_QUIET_END_MS`; 700 ms in the XIAO ESP32-S3 Sense profile).

@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Type / priority / status | Feature / P2 / proposed |
+| Type / priority / status | Feature / P2 / ready |
 | Owner | Unassigned |
 | GitHub | none (internal record) |
-| Spec | [S012](../specs/S012-streamed-talk.md) (draft) |
+| Spec | [S012](../specs/S012-streamed-talk.md) (accepted) |
 | Sources | Owner request, 2026-12-13: a toy answers in about 4.4 s, a phone app in 1 to 2 s |
 | Dependencies | S003 (the stream runs only inside `/v1/secure`); S004 (when a device may record); F008 (the board) |
 
@@ -17,7 +17,7 @@ In this repository: the SDK (`ReverseHub`, `DeviceConnection`), the ESP32 firmwa
 
 ## Acceptance
 
-- [ ] S012 accepted by the owner.
+- [x] S012 accepted by the owner (2026-12-13, decisions in the spec).
 - [ ] SDK checks of S012 pass on a computer, including old/new compatibility both ways.
 - [ ] Physical test plan of S012 on the toy: cases 1 to 10, 12 and 13; case 11 only with echo cancellation.
 - [ ] Protocol documents updated; rollback by `enabled:false` shown to work.
@@ -25,3 +25,4 @@ In this repository: the SDK (`ReverseHub`, `DeviceConnection`), the ESP32 firmwa
 ## Evidence and status history
 
 - 2026-12-13: S012 drafted. Documentation only; no implementation.
+- 2026-12-13: the owner decided S012's open questions and approved the implementation (SDK, ESP32 firmware, tests). Ready.
