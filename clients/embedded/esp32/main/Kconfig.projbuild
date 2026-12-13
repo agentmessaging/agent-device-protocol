@@ -155,6 +155,16 @@ menu "Agent Device Protocol"
             How long the room must be quiet after the person spoke before the clip is sent. Shorter answers sooner;
             too short cuts a person who pauses mid-sentence. Counted in 30 ms frames.
 
+    config ADP_STREAM_TALK
+        bool "Stream what a person says while they talk (S012)"
+        default n
+        depends on ADP_MICROPHONE && ADP_SECURE
+        help
+            Offers audio.stream on the encrypted connection. When the controller turns it on, a talk goes
+            out as 100 ms PCM frames from the moment the board hears speech (with up to 500 ms before it),
+            so the controller's speech to text works while the person talks. The board's own quiet still
+            ends the talk. Without the controller's yes, whole clips as before. Uses 64 KB of PSRAM.
+
     config ADP_TALK_GPIO
         int "Talk button pin"
         default 0

@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Type / priority / status | Feature / P2 / ready |
+| Type / priority / status | Feature / P2 / in-progress |
 | Owner | Unassigned |
 | GitHub | none (internal record) |
 | Spec | [S012](../specs/S012-streamed-talk.md) (accepted) |
@@ -18,7 +18,7 @@ In this repository: the SDK (`ReverseHub`, `DeviceConnection`), the ESP32 firmwa
 ## Acceptance
 
 - [x] S012 accepted by the owner (2026-12-13, decisions in the spec).
-- [ ] SDK checks of S012 pass on a computer, including old/new compatibility both ways.
+- [x] SDK checks of S012 pass on a computer, including old/new compatibility both ways (`tests/streamed-talk.test.mjs`; the ESP32 core against the SDK hub in `tests/esp32-client.test.mjs`).
 - [ ] Physical test plan of S012 on the toy: cases 1 to 10, 12 and 13; case 11 only with echo cancellation.
 - [ ] Protocol documents updated; rollback by `enabled:false` shown to work.
 
@@ -26,3 +26,4 @@ In this repository: the SDK (`ReverseHub`, `DeviceConnection`), the ESP32 firmwa
 
 - 2026-12-13: S012 drafted. Documentation only; no implementation.
 - 2026-12-13: the owner decided S012's open questions and approved the implementation (SDK, ESP32 firmware, tests). Ready.
+- 2026-12-13: implemented in the SDK (`ReverseHub`, `Talk`, `createHub({ transcribeStream })`, `DeviceConnection.talk()`) and the ESP32 client (`ADP_STREAM_TALK`). Simulated only: the SDK tests and the host-compiled ESP32 core pass, and the firmware builds with ESP-IDF 5.5 for the XIAO ESP32-S3 Sense. The physical test plan and the controller's use (AI Maestro) are pending.

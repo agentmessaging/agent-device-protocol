@@ -26,6 +26,7 @@ typedef struct {
   float hp_x, hp_y;  // high-pass filter state
   float history[ADP_VAD_HISTORY];
   int frames, quiet_ms, since, speech;  // since: frames since the last (re)start, for the nobody limit
+  int run;  // speech frames in a row, up to this one (S012: where the speech started)
   bool spoke;
   int min_speech;  // frames needed; 0 means ADP_VAD_MIN_SPEECH
   float quiet_db;
@@ -43,3 +44,7 @@ int adp_vad_frame(adp_vad_t *v, const int16_t *s, int nobody_ms);
 // on the same supply, which is louder than the room and once kept "speech" going for 20 seconds.
 // adp_vad_frame() expects filtered frames.
 void adp_vad_highpass(adp_vad_t *v, int16_t *s, int n);
+// S012: where a streamed talk starts once the person first counts as speaking, `end` samples into the recording:
+// 500 ms before the run of speech frames that made them count, never before the recording. Not from the first loud
+// frame: a click seconds earlier would stream the room in between.
+int adp_vad_stream_from(const adp_vad_t *v, int end);

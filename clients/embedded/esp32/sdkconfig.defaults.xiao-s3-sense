@@ -35,3 +35,5 @@ CONFIG_ADP_ABOUT_MODEL="Reference toy"
 CONFIG_ADP_ABOUT_HARDWARE="XIAO ESP32-S3 Sense, XIAO ESP32-C5 eyes"
 # End a turn 0.7 s after the person stops (1 s default): measured as the longest wait in a voice turn
 CONFIG_ADP_VAD_QUIET_END_MS=700
+# S012: stream a talk when the controller asks for it (whole clips otherwise)
+CONFIG_ADP_STREAM_TALK=y

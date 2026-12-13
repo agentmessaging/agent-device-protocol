@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Accepted (owner, 2026-12-13); implementation in F016 |
+| Status | Accepted (owner, 2026-12-13); implemented in the SDK and the ESP32 client (F016), physical test pending |
 | Date | 2026-12-13 |
 | Owner | Unassigned |
 | Work | [F016](../backlog/F016-streamed-talk.md); related [S003](S003-encrypted-home-network-connection.md), [S004](S004-wake-phrase-listening.md), [F008](../backlog/F008-esp32-eyes-and-ears.md) |

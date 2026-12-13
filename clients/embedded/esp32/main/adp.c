@@ -167,6 +167,8 @@ void adp_new_session(adp_t *adp) {
   adp->sec_state = 0;
   adp->sec_tx_n = adp->sec_rx_n = 0;
   adp->event_challenge[0] = adp->event_id[0] = 0;
+  adp->talk_on = adp->talk_stop = false;  // S012: streaming is per connection; a broken talk is lost
+  adp->talk_id[0] = 0;
   sodium_memzero(adp->sec_tx, sizeof adp->sec_tx);
   sodium_memzero(adp->sec_rx, sizeof adp->sec_rx);
 }
@@ -379,6 +381,14 @@ static bool valid_styled(const adp_t *adp, const cJSON *args) {
 // Wi-Fi passwords cross only an encrypted connection (S005)
 static bool has_networks(const adp_t *adp) { return adp->secure && adp->net_add && adp->net_remove && adp->net_list; }
 
+// S012: streamed talk needs the microphone grant and the encrypted connection
+static bool has_talk(const adp_t *adp) { return adp->stream_talk && adp->microphone && adp->secure; }
+static const char TALK_DEFINITION[] =
+    "{\"activation\":\"any\",\"args\":{\"type\":\"object\",\"properties\":{"
+    "\"enabled\":{\"type\":\"boolean\"},"
+    "\"format\":{\"type\":\"string\",\"enum\":[\"" ADP_TALK_FORMAT "\"],\"maxLength\":64}},"
+    "\"required\":[\"enabled\"],\"additionalProperties\":false}}";
+
 // S011: what the device is, the maker's proof that it is genuine (bound to this device, controller and challenge),
 // and the serial while the owner shares it. A missing part is left out, never an error.
 static void identity_fields(adp_t *adp, cJSON *r) {
@@ -475,6 +485,10 @@ static cJSON *registration(adp_t *adp, cJSON *r) {
     }
     cJSON_AddTrueToObject(perm, "network");
   }
+  if (has_talk(adp)) {
+    cJSON_AddItemToArray(caps, cJSON_CreateString("audio.stream"));
+    cJSON_AddItemToObject(defs, "audio.stream", cJSON_Parse(TALK_DEFINITION));
+  }
   if (adp->microphone) cJSON_AddTrueToObject(perm, "microphone");
   if (adp->microphone && adp->wake_phrase) {  // S004: tells the agent what people say; grants nothing
     cJSON_AddTrueToObject(perm, "listen");
@@ -501,6 +515,11 @@ static bool valid_args(const adp_t *adp, const char *capability, const cJSON *ar
     return cJSON_IsObject(args) && cJSON_GetArraySize(args) == (add ? 2 : 1) && cJSON_IsString(ssid) &&
            *ssid->valuestring && strlen(ssid->valuestring) <= 32 &&
            (!add || (cJSON_IsString(pw) && strlen(pw->valuestring) <= 63));
+  }
+  if (!strcmp(capability, "audio.stream")) {  // enabled, and the one format to turn it on
+    const cJSON *on = field(args, "enabled"), *format = field(args, "format");
+    return cJSON_IsObject(args) && cJSON_IsBool(on) && cJSON_GetArraySize(args) == (format ? 2 : 1) &&
+           (format ? is(format, ADP_TALK_FORMAT) : !cJSON_IsTrue(on));
   }
   if (!strcmp(capability, "speaker.play")) {
     const cJSON *mime = field(args, "mime"), *data = field(args, "data");
@@ -664,6 +683,7 @@ static cJSON *invoke(adp_t *adp, const cJSON *msg, cJSON *r) {
              (adp->snapshot && !strcmp(cap->valuestring, "camera.snapshot")) ||
              (adp->play && !strcmp(cap->valuestring, "speaker.play")) ||
              (adp->express && !strcmp(cap->valuestring, "display.expression")) ||
+             (has_talk(adp) && !strcmp(cap->valuestring, "audio.stream")) ||
              (adp->show_picture && !strcmp(cap->valuestring, "display.image")) ||
              (adp->play_video && !strcmp(cap->valuestring, "display.video")) ||
              (has_networks(adp) && (!strcmp(cap->valuestring, "network.add") || !strcmp(cap->valuestring, "network.remove") ||
@@ -689,6 +709,12 @@ static cJSON *invoke(adp_t *adp, const cJSON *msg, cJSON *r) {
     snapshot_result(adp, r);
   } else if (!strcmp(cap->valuestring, "speaker.play")) {
     play_result(adp, args, r);
+  } else if (!strcmp(cap->valuestring, "audio.stream")) {
+    adp->talk_on = cJSON_IsTrue(field(args, "enabled"));  // for this connection only; an open stream finishes
+    cJSON_AddTrueToObject(r, "ok");
+    cJSON *v = cJSON_AddObjectToObject(r, "value");
+    cJSON_AddBoolToObject(v, "enabled", adp->talk_on);
+    if (adp->talk_on) cJSON_AddStringToObject(v, "format", ADP_TALK_FORMAT);
   } else if (!strcmp(cap->valuestring, "display.image")) {
     picture_result(adp, args, r);
   } else if (!strcmp(cap->valuestring, "display.video")) {
@@ -861,6 +887,10 @@ int adp_handle(adp_t *adp, const char *frame, size_t len, int64_t now, char **ou
     if (!rc) strcpy(adp->event_challenge, field(m, "challenge")->valuestring);
   } else if (is(type, "cancel")) {
     rc = 0;  // calls are answered before the next frame, so nothing is left to cancel
+  } else if (is(type, "media.stop")) {
+    // S012: stops only the open stream; one that already ended is ignored
+    rc = hex48(field(m, "id")) && cJSON_GetArraySize(m) == 2 ? 0 : -1;
+    if (!rc && *adp->talk_id && is(field(m, "id"), adp->talk_id)) adp->talk_stop = true;
   } else if (is(type, "rpc") && hex48(field(m, "id"))) {
     const cJSON *method = field(m, "method");
     int status = 0;
@@ -1039,7 +1069,8 @@ int adp_audio(adp_t *adp, const unsigned char *wav, size_t len, unsigned char **
   *out_len = 0;
   *out_binary = adp->secure;
   // reverse.md: what a person says never crosses a plain home network connection
-  if (!adp->microphone || !adp->secure || !adp_event_ready(adp) || len < 44 || len > ADP_MAX_AUDIO ||
+  // S012: never while a streamed talk is open
+  if (!adp->microphone || !adp->secure || !adp_event_ready(adp) || *adp->talk_id || len < 44 || len > ADP_MAX_AUDIO ||
       memcmp(wav, "RIFF", 4) || memcmp(wav + 8, "WAVE", 4))
     return -1;
   size_t b64_len = sodium_base64_ENCODED_LEN(len, sodium_base64_VARIANT_ORIGINAL);
@@ -1064,4 +1095,70 @@ int adp_audio(adp_t *adp, const unsigned char *wav, size_t len, unsigned char **
   adp->event_challenge[0] = 0;  // one event per challenge
   strcpy(adp->event_id, id);
   return 0;
+}
+
+// ---- S012 streamed talk (docs/wiki/specs/S012-streamed-talk.md)
+
+static int seal_json(adp_t *adp, cJSON *o, unsigned char **out, size_t *out_len) {
+  char *text = print(o);
+  int rc = text ? adp_secure_seal(adp, (const unsigned char *)text, strlen(text), out, out_len) : -1;
+  free(text);
+  return rc;
+}
+
+int adp_talk_start(adp_t *adp, unsigned char **out, size_t *out_len) {
+  *out = NULL;
+  if (!has_talk(adp) || !adp->talk_on || *adp->talk_id || !adp_event_ready(adp)) return -1;
+  char id[ADP_HEX];
+  nonce(id);
+  cJSON *e = cJSON_CreateObject();
+  cJSON_AddStringToObject(e, "type", "audio.start");
+  cJSON_AddStringToObject(e, "id", id);
+  cJSON_AddStringToObject(e, "challenge", adp->event_challenge);
+  cJSON_AddStringToObject(e, "to", adp->owner_key);
+  cJSON_AddStringToObject(e, "assignedAgent", adp->agent);
+  cJSON_AddStringToObject(e, "format", ADP_TALK_FORMAT);
+  if (seal_json(adp, seal_obj(adp, e), out, out_len)) return -1;
+  adp->event_challenge[0] = 0;  // an event like any other: one per challenge, then the ack
+  strcpy(adp->event_id, id);
+  strcpy(adp->talk_id, id);
+  adp->talk_seq = 0;
+  adp->talk_stop = false;
+  return 0;
+}
+
+static cJSON *talk_message(adp_t *adp, const char *type) {
+  cJSON *m = cJSON_CreateObject();
+  cJSON_AddStringToObject(m, "type", type);
+  cJSON_AddStringToObject(m, "id", adp->talk_id);
+  cJSON_AddStringToObject(m, "kind", "microphone");
+  cJSON_AddNumberToObject(m, "sequence", adp->talk_seq);
+  return m;
+}
+
+int adp_talk_frame(adp_t *adp, const unsigned char *pcm, size_t len, unsigned char **out, size_t *out_len) {
+  *out = NULL;
+  if (!*adp->talk_id || len < 2 || len > ADP_TALK_FRAME || len % 2) return -1;
+  size_t b64_len = sodium_base64_ENCODED_LEN(len, sodium_base64_VARIANT_ORIGINAL);
+  char *b64 = malloc(b64_len);  // not on the session task's stack
+  if (!b64) return -1;
+  sodium_bin2base64(b64, b64_len, pcm, len, sodium_base64_VARIANT_ORIGINAL);
+  cJSON *m = talk_message(adp, "media.frame");
+  cJSON_AddStringToObject(m, "data", b64);
+  free(b64);
+  if (seal_json(adp, m, out, out_len)) return -1;
+  adp->talk_seq++;
+  return 0;
+}
+
+int adp_talk_end(adp_t *adp, const char *reason, unsigned char **out, size_t *out_len) {
+  static const char *const reasons[] = {"completed", "stopped", "revoked", "hardware_unavailable"};
+  *out = NULL;
+  if (!*adp->talk_id || index_of(reasons, 4, reason) < 0) return -1;
+  cJSON *m = talk_message(adp, "media.end");
+  cJSON_AddStringToObject(m, "reason", reason);
+  int rc = seal_json(adp, m, out, out_len);
+  adp->talk_id[0] = 0;
+  adp->talk_stop = false;
+  return rc;
 }

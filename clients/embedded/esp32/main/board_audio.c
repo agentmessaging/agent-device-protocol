@@ -7,6 +7,9 @@
 // Listening (ADP_LISTEN, S004): the microphone runs all the time through the wake phrase detector (wake.cc)
 // under the dim sign. The phrase starts the same recording as the button. After the agent's speech ends,
 // the board records up to 8 seconds for an answer. No echo cancellation: detection pauses while it plays.
+// Streamed talk (ADP_STREAM_TALK, S012): when the controller turns audio.stream on, a recording also goes out as
+// 100 ms PCM frames from the moment the person speaks (with up to 500 ms before it), through talk.h and main.c.
+// The board's own silence still ends the talk, and the whole clip is still kept until it knows the stream opened.
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,8 +21,10 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
+#include "talk.h"
 #include "vad.h"
 
 void adp_sign_init(void);  // board_sign.c
@@ -28,10 +33,16 @@ void adp_sign_release(int linger_ms);
 void adp_sign_listening(bool on);
 #include "board_eyes.h"
 #include "board_lights.h"
+#if CONFIG_ADP_LISTEN
 bool adp_wake_init(void);  // wake.cc
 void adp_wake_reset(void);
 bool adp_wake_feed(const int16_t *s, int n);
 int adp_wake_peak(void);
+#else  // no detector built: the talk button only
+static inline void adp_wake_reset(void) {}
+static inline bool adp_wake_feed(const int16_t *s, int n) { return false; }
+static inline int adp_wake_peak(void) { return 0; }
+#endif
 
 #define RATE 16000
 #define FRAME 480  // 30 ms
@@ -53,6 +64,48 @@ static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static unsigned char *clip;
 static size_t clip_len;
 static int64_t clip_at;
+// S012: the talk task writes the buffer, the session task reads it; the state changes under lock
+#define TALK_BUFFER (2 * RATE * 2)  // 2 s of PCM: more waiting than that and the stream gives up
+static StreamBufferHandle_t talk_buf;
+static volatile int talk_state, talk_reason, talk_quiet_ms;  // reason: 0 completed, 1 stopped, 2 microphone failed
+static volatile bool stream_allowed, talk_overflow, talk_stop_req, talk_end_now;
+static bool talk_keep = true, talk_was_lost;  // set by record() as the recording ends, read by talk_task
+static void (*talk_flush)(void);
+
+// The person's words did not reach the agent: say so on the face
+static void talk_lost_face(void) {
+  ESP_LOGW(TAG, "Talk: the connection dropped; the talk is lost");
+#if CONFIG_ADP_EYES
+  adp_eyes_express("confused", 1.0f, 2000, "", "", "", NULL);
+#endif
+}
+
+static void talk_set(int from, int to) {
+  portENTER_CRITICAL(&lock);
+  if (talk_state == from) talk_state = to;
+  portEXIT_CRITICAL(&lock);
+}
+
+// Frames for the stream, at the recording's gain, which within a talk only comes down. False when it stops streaming.
+static bool talk_push(const int16_t *s, int count, float *gain) {
+  int16_t out[FRAME];
+  for (int at = 0; at < count; at += FRAME) {
+    int k = count - at < FRAME ? count - at : FRAME, peak = 1;
+    for (int i = 0; i < k; i++) peak = abs(s[at + i]) > peak ? abs(s[at + i]) : peak;
+    *gain = fminf(*gain, 23000.0f / peak);
+    for (int i = 0; i < k; i++) out[i] = (int16_t)fmaxf(-32768, fminf(32767, s[at + i] * *gain));
+    if (xStreamBufferSpacesAvailable(talk_buf) < (size_t)k * 2) {
+      portENTER_CRITICAL(&lock);
+      if (talk_state == ADP_TALK_WANTED) talk_state = ADP_TALK_IDLE;  // never opened: the whole clip goes instead
+      else talk_overflow = true;  // opened: the connection closes (S012)
+      portEXIT_CRITICAL(&lock);
+      ESP_LOGW(TAG, "Talk: the stream fell 2 s behind");
+      return false;
+    }
+    xStreamBufferSend(talk_buf, out, k * 2, 0);
+  }
+  return true;
+}
 
 static void wav_header(unsigned char *h, uint32_t samples) {
   uint32_t data = samples * 2, v;
@@ -112,18 +165,58 @@ static int record(int16_t *pcm, int nobody_ms, bool followup, const adp_vad_t *r
   if (pre_frames) adp_vad_restart(&vad);
   vad.min_speech = followup ? ADP_VAD_MIN_ANSWER : 0;
   bool released = false;
+  // S012: stream only a talk that starts with nothing else streaming, from the first speech on
+  bool streaming = !fixed && stream_allowed && talk_buf && talk_state == ADP_TALK_IDLE;
+  int sent = -1;
+  float talk_gain = 16.0f;
+  talk_reason = talk_quiet_ms = 0;
+  talk_overflow = talk_stop_req = talk_end_now = false;
+  if (streaming) xStreamBufferReset(talk_buf);
   while (n < MAX_SAMPLES && (fixed ? n < fixed * (RATE / 1000) : end == ADP_VAD_GOING)) {
     if ((err = i2s_channel_read(mic, pcm + n, FRAME * 2, &got, 200)) || got != FRAME * 2) {
       ESP_LOGW(TAG, "Microphone read failed after %d ms: %s, %u bytes", n * 1000 / RATE, esp_err_to_name(err), (unsigned)got);
+      talk_reason = 2;
       break;
     }
     adp_vad_highpass(&vad, pcm + n, FRAME);
     end = adp_vad_frame(&vad, pcm + n, nobody_ms);
+    if (streaming) {
+      talk_quiet_ms = vad.quiet_ms;
+      if (sent < 0 && vad.spoke) {  // a person speaks: the stream starts 500 ms before their speech
+        sent = adp_vad_stream_from(&vad, n + FRAME);
+        talk_set(ADP_TALK_IDLE, ADP_TALK_WANTED);
+      }
+      if (sent >= 0) {
+        streaming = talk_push(pcm + sent, n + FRAME - sent, &talk_gain);
+        sent = n + FRAME;
+      }
+    }
     n += FRAME;
+    if (talk_state == ADP_TALK_LOST) break;  // the connection dropped: this talk is lost
+    if (talk_stop_req) {  // the controller has heard enough
+      talk_reason = 1;
+      break;
+    }
+    if (talk_end_now) break;  // the agent's answer is here and the person has paused
     if (followup && cancel_followup && !vad.spoke) break;
     if (!button_down()) released = true;
     if (released && button_down()) break;  // a second press ends it
   }
+  // S012: the stream ends now, before talking goes false, so a speaker.play waiting on it sends media.end first
+  talk_keep = true;
+  talk_was_lost = false;
+  portENTER_CRITICAL(&lock);
+  if (talk_state == ADP_TALK_OPEN) {
+    talk_state = ADP_TALK_ENDING;
+    talk_keep = false;  // a streamed talk is not sent again as a clip
+  } else if (talk_state == ADP_TALK_WANTED) {
+    talk_state = ADP_TALK_IDLE;  // never opened: the whole clip goes instead
+  } else if (talk_state == ADP_TALK_LOST) {
+    talk_state = ADP_TALK_IDLE;
+    talk_keep = false;  // and a lost one never
+    talk_was_lost = true;
+  }
+  portEXIT_CRITICAL(&lock);
   bool spoke = vad.spoke || fixed;
   float floor_db = vad.quiet_db;
   if (!mic_on) i2s_channel_disable(mic);
@@ -181,7 +274,7 @@ static void talk_task(void *arg) {
       adp_vad_highpass(&cut, loud, FRAME);
       for (int i = 0; i < FRAME; i++) loud[i] = (int16_t)(loud[i] > 2047 ? 32767 : loud[i] < -2048 ? -32768 : loud[i] * 16);
       go = adp_wake_feed(loud, FRAME);
-#if CONFIG_ADP_DOCTOR
+#if CONFIG_ADP_DOCTOR && CONFIG_ADP_LISTEN
       static int frames;
       if (++frames % 100 == 0) {  // every 3 s: how close the detector came, never audio
         int p = adp_wake_peak();
@@ -217,7 +310,16 @@ static void talk_task(void *arg) {
     }
     int n = record((int16_t *)(wav + 44), nobody, followup, mic_on ? &room : NULL, ordered, pre_frames);
     free(ordered);
-    if (n) {
+#if CONFIG_ADP_DOCTOR
+    ESP_LOGI(TAG, "Talk task: %u bytes of stack never used", (unsigned)uxTaskGetStackHighWaterMark(NULL));
+#endif
+    if (!talk_keep) {
+      free(wav);
+      if (talk_was_lost)
+        talk_lost_face();
+      else
+        ESP_LOGI(TAG, "Talk: %d ms streamed", n * 1000 / RATE);
+    } else if (n) {
       wav_header(wav, n);
       portENTER_CRITICAL(&lock);
       unsigned char *old = clip;
@@ -236,6 +338,47 @@ static void talk_task(void *arg) {
 }
 
 bool adp_board_listening(void) { return listening; }
+
+// ---- S012, for the session task (talk.h)
+bool adp_board_talk_init(void) {
+  if (!talk_buf) talk_buf = xStreamBufferCreateWithCaps(TALK_BUFFER, 1, MALLOC_CAP_SPIRAM);
+  return talk_buf;
+}
+void adp_board_talk_allow(bool on) { stream_allowed = on; }
+int adp_board_talk_state(void) { return talk_state; }
+bool adp_board_talk_claim(void) {
+  portENTER_CRITICAL(&lock);
+  bool ok = talk_state == ADP_TALK_WANTED;
+  if (ok) talk_state = ADP_TALK_OPEN;
+  portEXIT_CRITICAL(&lock);
+  return ok;
+}
+size_t adp_board_talk_read(unsigned char *pcm, size_t max, bool *ended) {
+  bool ending = talk_state == ADP_TALK_ENDING;  // read first: by then every frame is in the buffer
+  size_t have = xStreamBufferBytesAvailable(talk_buf), n = 0;
+  if (have >= max || (ending && have)) n = xStreamBufferReceive(talk_buf, pcm, have < max ? have : max, 0);
+  *ended = ending && n == have;
+  return n;
+}
+const char *adp_board_talk_reason(void) {
+  static const char *const reasons[] = {"completed", "stopped", "hardware_unavailable"};
+  return reasons[talk_reason];
+}
+void adp_board_talk_done(void) { talk_set(ADP_TALK_ENDING, ADP_TALK_IDLE); }
+void adp_board_talk_stop(void) {
+  if (talk_state == ADP_TALK_OPEN) talk_stop_req = true;
+}
+void adp_board_talk_lost(void) {
+  stream_allowed = false;
+  portENTER_CRITICAL(&lock);
+  int was = talk_state;
+  if (was == ADP_TALK_OPEN) talk_state = ADP_TALK_LOST;  // the talk task drops it
+  else if (was == ADP_TALK_ENDING) talk_state = ADP_TALK_IDLE;
+  portEXIT_CRITICAL(&lock);
+  if (was == ADP_TALK_ENDING) talk_lost_face();  // recorded, but its end never reached the controller
+}
+bool adp_board_talk_overflow(void) { return talk_overflow; }
+void adp_board_talk_flush_with(void (*flush)(void)) { talk_flush = flush; }
 
 // A test press from the debug console (board_debug.c)
 void adp_board_talk_now(void) { talk_requested = true; }
@@ -283,8 +426,11 @@ int adp_board_play(const unsigned char *wav, size_t len, bool *played, void *use
   followup_at = 0;
   if (talking) {
     cancel_followup = true;  // an answer window nobody has spoken in yet gives way to the agent
+    // S012: a streamed talk the person paused in for 300 ms ends, so the answer need not wait for the silence rule
+    if (talk_state == ADP_TALK_OPEN && talk_quiet_ms >= 300) talk_end_now = true;
     for (int i = 0; talking && i < 20; i++) vTaskDelay(pdMS_TO_TICKS(10));
     if (talking) return 0;
+    if (talk_state == ADP_TALK_ENDING && talk_flush) talk_flush();  // media.end before the answer plays
   }
   uint32_t fmt_len, data_len;
   const unsigned char *fmt = chunk(wav, len, "fmt ", &fmt_len), *data = chunk(wav, len, "data", &data_len);
@@ -390,7 +536,7 @@ int adp_board_audio_init(bool microphone, bool speaker) {
     listening = adp_wake_init();
     if (!listening) ESP_LOGE(TAG, "The wake phrase model did not load: talk button only");
 #endif
-    xTaskCreate(talk_task, "talk", listening ? 8192 : 4096, NULL, 5, NULL);
+    xTaskCreate(talk_task, "talk", listening ? 8192 : 6144, NULL, 5, NULL);
   }
   return 0;
 }

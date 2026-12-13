@@ -8,6 +8,9 @@
 //       (S003), each line is "T <text>" or "B <hex>" for a text or binary message.
 //       speaker answers speaker.play (stderr "PLAY <bytes>"); microphone grants the audio event:
 //       with secure, the line "A <bytes>" sends a WAV of that size as one (stdout "NOAUDIO" when it cannot).
+//       stream offers S012 streamed talk: "S" opens a talk, "F <bytes>" sends a frame of that much PCM, "E <reason>"
+//       ends it (stdout "NOTALK" when one cannot be sent); stderr "TALKON 1|0" when the controller turns it on or
+//       off and "TALKSTOP" when it stops the open talk.
 //   adp_host x25519 SECRET_HEX                 print the X25519 public key (S003 test vectors)
 //   adp_host secure-keys SHARED_HEX HELLO_HEX ACCEPT_HEX   print both direction keys
 //   adp_host secure-seal KEY_HEX < text        print the first message sealed with this key, as hex
@@ -178,6 +181,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[i], "speaker")) adp.play = play;
     if (!strcmp(argv[i], "picture")) adp.show_picture = picture, adp.play_video = video, adp.animations = host_animations, adp.animation_count = 7;
     if (!strcmp(argv[i], "microphone")) adp.microphone = true;
+    if (!strcmp(argv[i], "stream")) adp.stream_talk = true;
     if (!strcmp(argv[i], "listen")) adp.wake_phrase = "hey bruce";
     // S011: what it is; a batch key (hex seed) with the maker's statement from ADP_BATCH_STATEMENT; a shared serial
     if (!strcmp(argv[i], "about")) adp.about_maker = "Acme", adp.about_model = "Bear 1", adp.about_hardware = "rev B", adp.about_firmware = "1.2.0";
@@ -220,6 +224,25 @@ int main(int argc, char **argv) {
       free(wav);
       continue;
     }
+    if ((line[0] == 'S' || line[0] == 'F' || line[0] == 'E') && (line[1] == ' ' || line[1] == '\n')) {  // S012
+      line[len] = 0;
+      unsigned char *out = NULL, pcm[ADP_TALK_FRAME + 2];
+      size_t out_len = 0, n = line[0] == 'F' ? strtoul(line + 2, NULL, 10) : 0;
+      for (size_t i = 0; i < sizeof pcm; i++) pcm[i] = (unsigned char)i;
+      int rc = line[0] == 'S'   ? adp_talk_start(&adp, &out, &out_len)
+               : line[0] == 'F' ? adp_talk_frame(&adp, pcm, n > sizeof pcm ? sizeof pcm : n, &out, &out_len)
+                                : adp_talk_end(&adp, line + 2, &out, &out_len);
+      if (rc) {
+        puts("NOTALK");
+      } else {
+        putchar('B');
+        putchar(' ');
+        for (size_t i = 0; i < out_len; i++) printf("%02x", out[i]);
+        putchar('\n');
+      }
+      free(out);
+      continue;
+    }
     if (adp.secure) {  // "T <text>" or "B <hex>"
       if (len < 2 || line[1] != ' ' || (line[0] != 'T' && line[0] != 'B')) return 1;
       binary = line[0] == 'B';
@@ -231,7 +254,10 @@ int main(int argc, char **argv) {
     unsigned char *out;
     size_t out_len;
     bool out_binary;
+    bool was_on = adp.talk_on, was_stopped = adp.talk_stop;
     if (adp_receive(&adp, data, len, binary, now_ms(), &out, &out_len, &out_binary)) return 1;  // the device closes
+    if (adp.talk_on != was_on) fprintf(stderr, "TALKON %d\n", adp.talk_on);
+    if (adp.talk_stop && !was_stopped) fprintf(stderr, "TALKSTOP\n");
     if (out && !adp.secure) puts((char *)out);
     else if (out && !out_binary) printf("T %.*s\n", (int)out_len, out);
     else if (out) {

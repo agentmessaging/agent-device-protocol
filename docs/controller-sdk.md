@@ -50,6 +50,28 @@ Event delivery has at most one callback in flight per event ID within a controll
 
 For changes, call `propose(agent, deviceKey, change, {expectedRevision, requestId})`. Save the returned request ID and poll with the same ID and change. Pending is not success. Confirmed transfer/revoke invalidates old access; revision conflicts must be shown to the operator and refreshed. The SDK does not bypass on-device approval.
 
+## Speech from a device
+
+A device's talk control reaches the host through `createHub` options. Both give the host the clip's owner as `{ agent, device }`, and both may return a string or `{ text, speaker }`; the text becomes a `device.input` event with source `voice`, after the hub checks the device is still that agent's.
+
+```js
+const hub = controller.createHub({
+  // Whole clips (the `audio` event): a 16 kHz mono WAV Buffer, after the person stops
+  transcribe: async (wav, { agent, device }) => batchSpeechToText(wav),
+  // S012 streamed talk: frames while the person speaks
+  transcribeStream: async (talk, { agent, device }) => {
+    const session = openStreamingSpeechToText({ format: talk.format }); // 16 kHz mono s16le PCM
+    session.onEndOfTurn(() => talk.stop()); // stop the device once the turn is over: the text goes at its end
+    for await (const pcm of talk) session.send(pcm); // Buffer slices of one or more 100 ms frames
+    return session.finalText(); // a manual commit at the device's end
+  },
+});
+```
+
+With `transcribeStream`, the controller turns `audio.stream` on for every device that offers it over `/v1/secure`, after each connection's discovery (streaming lasts for one connection). A `Talk` is an async iterable of PCM slices (one or more frames each, views of one buffer for the whole talk); each `for await` starts from the beginning, so a host can read it twice. `talk.ended` resolves at the device's end with `{ reason, pcm, wav }`, the whole talk for a voice match or a batch fallback. `talk.stop()` sends `media.stop`. A talk that is revoked or breaks (a dropped connection, a broken rule, a failed microphone) aborts `talk.signal`, makes iteration throw and rejects `talk.ended`. The controller delivers the returned text only once the device ends the talk as `completed` or `stopped`, so a revoked or broken talk gives no text; call `talk.stop()` at the end of turn so that end comes at once instead of after the device's silence rule. If `transcribeStream` throws, the controller sends `(await talk.ended).wav` to `transcribe` and turns streaming off for that connection; to turn it on again, call `controller.setTalkStream(agent, deviceKey, true)`. `controller.invoke` refuses `audio.stream`: only the controller decides when to stream, never an agent's call. An `audio.stream` call that gets no answer closes the connection, since the device's setting is then unknown. Devices without `audio.stream` keep sending whole clips to `transcribe`.
+
+The hub enforces S012's limits and closes the connection when one breaks: frames only for the one open talk, in sequence, 2 to 3,200 bytes each, at most 640,000 bytes, no faster than real time plus 2 seconds, and an end within 25 seconds. A host using `ReverseHub` directly gets the same `Talk` from its `onTalk(key, talk)` option or the hub's `talk` event.
+
 ## Conformance
 
 `tests/conformance/controller-contract.mjs` exports `controllerConformance(makeController)`. Supply an adapter implementing the Controller methods used by the scenarios, and run it with Node's test runner. The test double uses real signed HTTP bridges and distinct agent keys; it checks no-device agents, many-agent routing, signed ownership truth, idle refusal, last-jump behavior, discarded late capture and fixed argument validation. `tests/reverse.test.mjs` exercises outbound pinning, reconnect/replay and device input; `tests/extensions.test.mjs` covers local output, custom capability validation and indicators. The reference controller's profile/MCP tests cover migration, cross-process activation and tool integration.
