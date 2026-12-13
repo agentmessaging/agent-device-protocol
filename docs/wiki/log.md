@@ -111,3 +111,7 @@ With streamed talk the text is ready about 0.1 s after the person stops, but the
 ## 2026-12-13 — S013 implemented in the SDK and ESP32 client
 
 [F017](backlog/F017-what-opened-a-talk.md): the SDK hub accepts `openedBy` on `audio` and `audio.start` and closes the connection on any other value; the controller passes it to `transcribe`/`transcribeStream` and on `device.input`; `DeviceConnection` sends it. The ESP32 client sets it from the path that started the recording. Evidence: SDK tests and the host-compiled ESP32 core against the SDK hub; an ESP-IDF 5.5 build for the XIAO ESP32-S3 Sense. Not yet run on a board.
+
+## 2026-12-13 — S014 streamed playback
+
+With streamed talk the text is ready about 0.1 s after the person stops; the answer audio is now the slowest part. Measured that day: end of speech to first sound 2.1 to 2.4 s, of which 1.0 to 1.4 s is making, sending and starting the first sentence's whole WAV. The owner asked for the streaming follow-up. [S014](specs/S014-streamed-playback.md) proposes `speaker.stream`: the controller's signed call opens a stream, PCM `media.frame`s (kind `speaker`) follow inside `/v1/secure`, the device starts after 250 ms buffered and answers `{played}` at the end, as `speaker.play` does. [F018](backlog/F018-streamed-playback.md) holds the work. Documentation only.
