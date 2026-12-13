@@ -33,3 +33,5 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ADP_ABOUT_MAKER="Agent Device Protocol"
 CONFIG_ADP_ABOUT_MODEL="Reference toy"
 CONFIG_ADP_ABOUT_HARDWARE="XIAO ESP32-S3 Sense, XIAO ESP32-C5 eyes"
+# End a turn 0.7 s after the person stops (1 s default): measured as the longest wait in a voice turn
+CONFIG_ADP_VAD_QUIET_END_MS=700
