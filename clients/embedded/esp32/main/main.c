@@ -37,6 +37,7 @@ int adp_net_remove(const char *ssid, bool *removed, int *count, void *user);
 int adp_net_list(char names[][33], char current[33], char setup[16], void *user);          // board_audio.c
 int adp_board_play(const unsigned char *wav, size_t len, bool *played, void *user);
 bool adp_board_take_talk(unsigned char **wav, size_t *len);
+#include "talk.h"
 int adp_board_snapshot(unsigned char **jpeg, size_t *len, void *user);
 #endif
 
@@ -159,6 +160,48 @@ static void on_ws(void *arg, esp_event_base_t base, int32_t id, void *event) {
   }
 }
 
+#if CONFIG_ADP_STREAM_TALK
+// S012: the session's side of a streamed talk. Runs on the session task only, also from inside speaker.play
+// (talk_flush), where it sends before the call's answer, so the encrypted counters stay in order.
+static esp_websocket_client_handle_t talk_client;
+static adp_t *talk_adp;
+static volatile bool talk_broken;
+
+static bool talk_send(unsigned char *out, size_t len) {
+  int rc = out ? esp_websocket_client_send_bin(talk_client, (const char *)out, len, pdMS_TO_TICKS(2000)) : -1;
+  free(out);
+  return rc >= 0;
+}
+
+// Opens the stream once the person speaks, sends the frames, ends it. False when the connection must close.
+static bool talk_pump(void) {
+  adp_t *adp = talk_adp;
+  unsigned char *out;
+  size_t out_len;
+  adp_board_talk_allow(adp->talk_on);
+  if (adp_board_talk_state() == ADP_TALK_WANTED && adp->talk_on && adp_event_ready(adp) && adp_board_talk_claim()) {
+    if (adp_talk_start(adp, &out, &out_len) || !talk_send(out, out_len)) return false;
+    ESP_LOGI(TAG, "Talk: streaming");
+  }
+  if (!*adp->talk_id) return true;
+  if (adp->talk_stop) adp_board_talk_stop();
+  if (adp_board_talk_overflow()) return false;
+  static unsigned char pcm[ADP_TALK_FRAME];
+  bool ended = false;
+  for (size_t n; (n = adp_board_talk_read(pcm, sizeof pcm, &ended));)
+    if (adp_talk_frame(adp, pcm, n, &out, &out_len) || !talk_send(out, out_len)) return false;
+  if (ended) {
+    if (adp_talk_end(adp, adp_board_talk_reason(), &out, &out_len) || !talk_send(out, out_len)) return false;
+    adp_board_talk_done();
+  }
+  return true;
+}
+
+static void talk_flush(void) {
+  if (talk_adp && !talk_pump()) talk_broken = true;
+}
+#endif
+
 // One connection: handshake, then answer calls until it ends. Returns true when authenticated.
 static bool session(adp_t *adp, const char *uri) {
   esp_websocket_client_config_t config = {
@@ -178,9 +221,18 @@ static bool session(adp_t *adp, const char *uri) {
   int64_t opened = now_ms();
   last_rx = (uint32_t)opened;
   esp_websocket_client_start(client);
+#if CONFIG_ADP_STREAM_TALK
+  talk_client = client;
+  talk_adp = adp;
+  talk_broken = false;
+#endif
   for (;;) {
     frame_t f;
-    if (xQueueReceive(frames, &f, pdMS_TO_TICKS(100)) == pdTRUE) {
+    int tick = 100;
+#if CONFIG_ADP_STREAM_TALK
+    if (adp_board_talk_state() != ADP_TALK_IDLE) tick = 20;  // frames go every 100 ms
+#endif
+    if (xQueueReceive(frames, &f, pdMS_TO_TICKS(tick)) == pdTRUE) {
       if (!f.data) break;
       unsigned char *out = NULL;
       size_t out_len = 0;
@@ -202,11 +254,14 @@ static bool session(adp_t *adp, const char *uri) {
         adp_eyes_connected(true);
       }
     }
+#if CONFIG_ADP_STREAM_TALK
+    if (adp->microphone && (talk_broken || !talk_pump())) break;
+#endif
 #if CONFIG_ADP_MICROPHONE
     unsigned char *wav, *out;
     size_t wav_len, out_len;
     bool out_binary;
-    if (adp->microphone && adp_event_ready(adp) && adp_board_take_talk(&wav, &wav_len)) {
+    if (adp->microphone && !*adp->talk_id && adp_event_ready(adp) && adp_board_take_talk(&wav, &wav_len)) {
       if (!adp_audio(adp, wav, wav_len, &out, &out_len, &out_binary)) {
         esp_websocket_client_send_bin(client, (const char *)out, out_len, pdMS_TO_TICKS(5000 + out_len / 50));
         free(out);
@@ -219,6 +274,10 @@ static bool session(adp_t *adp, const char *uri) {
     if ((uint32_t)now_ms() - seen > 35000) break;  // controller went silent
   }
   adp_eyes_connected(false);
+#if CONFIG_ADP_STREAM_TALK
+  talk_adp = NULL;
+  if (adp->microphone) adp_board_talk_lost();  // a talk that broke is never resent (S012)
+#endif
   esp_websocket_client_destroy(client);
   frame_t f;
   while (xQueueReceive(frames, &f, 0) == pdTRUE) free(f.data);
@@ -319,6 +378,10 @@ void app_main(void) {
     ESP_LOGW(TAG, "The microphone and speaker need the encrypted connection: not offered");
   else if (!adp_board_audio_init(MICROPHONE_ON, SPEAKER_ON)) {
     adp.microphone = MICROPHONE_ON;
+#if CONFIG_ADP_STREAM_TALK
+    adp.stream_talk = MICROPHONE_ON && adp_board_talk_init();  // S012: 64 KB of PSRAM
+    adp_board_talk_flush_with(talk_flush);
+#endif
 #if CONFIG_ADP_LISTEN
     if (adp_board_listening()) adp.wake_phrase = CONFIG_ADP_WAKE_PHRASE;
 #endif

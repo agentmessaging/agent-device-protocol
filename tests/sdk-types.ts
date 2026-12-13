@@ -22,6 +22,17 @@ c.pinDevice("lola@host.local", {
 const hub = c.createHub();
 c.createHub({ transcribe: async () => ({ text: "hi", speaker: { id: "p_1", name: "Acme", confidence: 0.8 } }) });
 c.createHub({ transcribe: () => "hi" });
+// S012: hear a talk while it streams, keep the whole clip as a fallback
+c.createHub({
+  transcribe: () => "hi",
+  transcribeStream: async (talk, context) => {
+    let bytes = 0;
+    for await (const frame of talk) bytes += frame.length;
+    if (talk.signal.aborted || !context.device) talk.stop();
+    const { reason, wav } = await talk.ended;
+    return reason === "completed" ? String(bytes + wav.length) : "";
+  },
+});
 hub.server.listen(23112, "127.0.0.1");
 const snapshot: ControllerSnapshot = c.snapshot();
 void snapshot;
@@ -37,4 +48,10 @@ const bridge = new DeviceConnection({
 });
 void bridge.input("hello");
 void bridge.input("hello", { via: "siri" });
+if (bridge.talkFormat) {
+  const talk = bridge.talk();
+  talk.on("stop", () => talk.end("stopped"));
+  talk.frame(new Uint8Array(3200));
+  talk.end();
+}
 void bridge.stop();

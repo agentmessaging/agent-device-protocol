@@ -99,3 +99,7 @@ The owner asked why a toy answers in about 4.4 s when a phone app answers in 1 t
 ## 2026-12-13 — S012 accepted
 
 The owner decided S012's open questions: button barge-in only, no echo canceller yet, no resend after a drop, `/v1/secure` only, 16 kHz PCM only, no speaker stream, the speech-to-text vendor is the controller's choice, and the device keeps its configured silence backstop. [S012](specs/S012-streamed-talk.md) is accepted; [F016](backlog/F016-streamed-talk.md) is ready for implementation.
+
+## 2026-12-13 — S012 implemented in the SDK and ESP32 client
+
+[F016](backlog/F016-streamed-talk.md): `audio.stream`, `audio.start` and the `media.frame`/`media.end`/`media.stop` messages inside `/v1/secure`, with the spec's limits, in the SDK hub and controller (`createHub({ transcribeStream })`) and in the ESP32 client (`ADP_STREAM_TALK`). Evidence: SDK tests and the host-compiled ESP32 core against the SDK hub; an ESP-IDF 5.5 build for the XIAO ESP32-S3 Sense. Not yet run on a board; `protocol/` changes after the physical test, as the spec says.

@@ -13,7 +13,7 @@ import WebSocket from "ws";
 import { identity, call, exchange, publishActivity, seal, open, makerBatch, verifyGenuine, checkAbout } from "../packages/sdk/index.mjs";
 import { ReverseHub } from "../packages/sdk/reverse.mjs";
 import { secureHello, secureFinish } from "../packages/sdk/secure.mjs";
-import { validateSchema, builtinCapabilities } from "../packages/sdk/capabilities.mjs";
+import { validateSchema, builtinCapabilities, TALK_FORMAT } from "../packages/sdk/capabilities.mjs";
 
 const src = new URL("../clients/embedded/esp32/", import.meta.url).pathname;
 let bin, skip;
@@ -45,10 +45,10 @@ test("the C core signs byte for byte like the SDK", { skip }, () => {
   assert.deepEqual(open(packet, key), body);
 });
 
-async function connect(t, { agent = AGENT, pinned = AGENT, display = true, camera = false, secure = false, isHome, speaker = false, microphone = false, listen = false, network = false, expression = false, styled = false, picture = false, onAudio, extra = [], env = {} } = {}) {
+async function connect(t, { agent = AGENT, pinned = AGENT, display = true, camera = false, secure = false, isHome, speaker = false, microphone = false, listen = false, network = false, expression = false, styled = false, picture = false, onAudio, onTalk, extra = [], env = {} } = {}) {
   const owner = identity();
   const deviceKey = run(["key", SEED]);
-  const hub = new ReverseHub({ identity: owner, getDevices: () => ({ [deviceKey]: { agent: pinned } }), ...(isHome ? { isHome } : {}), ...(onAudio ? { onAudio } : {}) });
+  const hub = new ReverseHub({ identity: owner, getDevices: () => ({ [deviceKey]: { agent: pinned } }), ...(isHome ? { isHome } : {}), ...(onAudio ? { onAudio } : {}), ...(onTalk ? { onTalk } : {}) });
   hub.server.listen(0, "127.0.0.1");
   await once(hub.server, "listening");
   const origin = "http://127.0.0.1:" + hub.server.address().port;
@@ -62,7 +62,7 @@ async function connect(t, { agent = AGENT, pinned = AGENT, display = true, camer
   );
   const forward = (l) => (!secure ? l : l.startsWith("B ") ? Buffer.from(l.slice(2), "hex") : l.slice(2));
   createInterface({ input: child.stdout }).on("line", (l) =>
-    l === "NOAUDIO" ? refused.push(l) : ws.readyState === WebSocket.OPEN && ws.send(forward(l)),
+    l === "NOAUDIO" || l === "NOTALK" ? refused.push(l) : ws.readyState === WebSocket.OPEN && ws.send(forward(l)),
   );
   ws.on("error", () => {});
   child.on("exit", () => ws.terminate());
@@ -72,7 +72,8 @@ async function connect(t, { agent = AGENT, pinned = AGENT, display = true, camer
     await hub.close();
   });
   const talk = (bytes) => child.stdin.write("A " + bytes + "\n");
-  return { owner, deviceKey, hub, ws, shown, refused, talk, endpoint: { reverse: origin }, origin };
+  const line = (l) => child.stdin.write(l + "\n");
+  return { owner, deviceKey, hub, ws, shown, refused, talk, line, endpoint: { reverse: origin }, origin };
 }
 
 test("the C core connects to the SDK hub and answers discovery, health and text", { skip }, async (t) => {
@@ -513,4 +514,78 @@ test("S011: without them, the C core sends no about, genuine or serial", { skip 
   assert.equal(reg.about, undefined);
   assert.equal(reg.genuine, undefined);
   assert.equal(reg.serial, undefined);
+});
+
+async function until(condition) {
+  const end = Date.now() + 3000;
+  while (!condition()) {
+    if (Date.now() > end) throw new Error("Timed out");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+test("S012: the C core streams a talk to the SDK hub once the controller turns it on, and honours media.stop", { skip }, async (t) => {
+  const talks = [];
+  const s = await connect(t, { secure: true, microphone: true, isHome: () => true, extra: ["stream"], onTalk: (_key, talk) => talks.push(talk) });
+  await once(s.hub, "connected");
+  const reg = await call(s.endpoint, s.owner, s.deviceKey);
+  assert.ok(reg.capabilities.includes("audio.stream"));
+  assert.deepEqual(reg.capabilityDefinitions["audio.stream"], builtinCapabilities["audio.stream"]);
+  const setTalk = (args) => exchange(s.endpoint, s.owner, s.deviceKey, { type: "invoke", capability: "audio.stream", args }, "result");
+  // Off until the controller turns it on
+  s.line("S");
+  await until(() => s.refused.length === 1);
+  assert.equal((await setTalk({ enabled: true })).error, "invalid_arguments");
+  assert.equal((await setTalk({ enabled: true, format: "audio/opus" })).error, "invalid_arguments");
+  assert.deepEqual((await setTalk({ enabled: true, format: TALK_FORMAT })).value, { enabled: true, format: TALK_FORMAT });
+  await until(() => s.shown.includes("TALKON 1"));
+
+  for (const l of ["S", "F 3200", "F 3200", "F 100", "E completed"]) s.line(l);
+  await until(() => talks.length === 1);
+  const first = await talks[0].ended;
+  assert.equal(first.reason, "completed");
+  assert.equal(first.pcm.length, 6500);
+  assert.equal(first.pcm[3199], 3199 % 256);
+  // The core refuses what the hub would refuse: an odd frame, one too large, an unknown reason, no open talk
+  for (const l of ["F 3", "F 3202", "E done", "F 2"]) s.line(l);
+  await until(() => s.refused.length === 5);
+
+  // The controller stops the next talk: the core marks it, the board ends it as stopped
+  await new Promise((r) => setTimeout(r, 100));  // the ack's fresh event challenge
+  s.line("S");
+  s.line("F 3200");
+  await until(() => talks.length === 2 && talks[1].bytes === 3200);
+  await new Promise((r) => setTimeout(r, 100));  // the ack's fresh event challenge
+  s.talk(1000);  // no whole clip while a talk is open
+  await until(() => s.refused.length === 6);
+  talks[1].stop();
+  await until(() => s.shown.includes("TALKSTOP"));
+  s.line("E stopped");
+  assert.equal((await talks[1].ended).reason, "stopped");
+
+  assert.deepEqual((await setTalk({ enabled: false })).value, { enabled: false });
+  await until(() => s.shown.includes("TALKON 0"));
+  await new Promise((r) => setTimeout(r, 100));
+  s.line("S");
+  await until(() => s.refused.length === 7);
+  assert.equal(talks.length, 2);
+});
+
+test("S012: the C core offers audio.stream only with the microphone grant, on /v1/secure, when the board streams", { skip }, async (t) => {
+  for (const options of [
+    { secure: true, isHome: () => true, extra: ["stream"] },
+    { secure: true, microphone: true, isHome: () => true },
+    { microphone: true, extra: ["stream"] },
+  ]) {
+    const s = await connect(t, options);
+    await once(s.hub, "connected");
+    assert.ok(!(await call(s.endpoint, s.owner, s.deviceKey)).capabilities.includes("audio.stream"));
+  }
+  // And the hub refuses to turn it on over a plain connection, whatever the device says
+  const plain = await connect(t, { microphone: true, extra: ["stream"] });
+  await once(plain.hub, "connected");
+  await assert.rejects(
+    exchange(plain.endpoint, plain.owner, plain.deviceKey, { type: "invoke", capability: "audio.stream", args: { enabled: true, format: TALK_FORMAT } }, "result"),
+    /403/,
+  );
 });
