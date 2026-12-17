@@ -60,6 +60,12 @@ Devices either answer on HTTP or open their own connection to the controller ([p
 
 Read [the controller contract](protocol/controller.md) and the [server SDK guide](docs/controller-sdk.md) to build a controller, and [the reference runbook](docs/agent-tools.md) to try it.
 
+## Talks
+
+| event | date | talk | |
+|---|---|---|---|
+| **Denver Hardware Meetup**, 5th edition, with Acorn Product Development | 2026-12-10 | *Giving AI agents a body* — an agent kiosk, a toy with a breadboard inside, and ADP | [deck and notes](talks/2026-12-10-denver-hardware-meetup/) |
+
 ## Planning and repository knowledge
 
 The [versioned wiki](docs/wiki/index.md) contains the [backlog](docs/wiki/backlog/index.md), proposed specifications, source records and decisions. Start with [kiosk memory reliability](docs/wiki/specs/S002-kiosk-memory-lifecycle.md) (reported issue #20) and [portable agent avatars](docs/wiki/specs/S001-portable-agent-avatars.md). These are plans, not shipped features or a claim that the kiosk bug is fixed. [Contributor instructions](AGENTS.md) explain how to keep the records current.
