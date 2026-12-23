@@ -1,27 +1,21 @@
 // Eyes link (board_eyes.h). The state is sent when it changes and again every 2 s, so an eyes board that
-// starts later, or misses a line, catches up. Lines are plain text at 1 Mbit/s on ADP_EYES_TX only; a JPEG line is
+// starts later, or misses a line, catches up. Lines are plain text (device.c carries them); a JPEG line is
 // followed by the picture's bytes (S010), and one lock keeps every line and picture whole.
 #include "board_eyes.h"
 
 #include <stdio.h>
 #include <string.h>
 
-#include "driver/uart.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "adp.h"
+#include "device.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
-#if CONFIG_ESP_CONSOLE_UART && CONFIG_ESP_CONSOLE_UART_NUM == 0 && CONFIG_ADP_EYES_TX == 43
-#error "ADP_EYES_TX 43 is the console's pin: set the console to USB Serial/JTAG (CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG)"
-#endif
-
-#define PORT UART_NUM_1
-#define BAUD 1000000  // the eyes board's LINK_BAUD
 #define THINK_US (20 * 1000000LL)  // longest wait for an answer before the eyes go back to idle
 
 static const char *TAG = "eyes";
@@ -32,8 +26,8 @@ static SemaphoreHandle_t wlock;  // one writer at a time: a picture's bytes neve
 
 static void send(const void *a, int an, const void *b, int bn) {
   xSemaphoreTake(wlock, portMAX_DELAY);
-  uart_write_bytes(PORT, a, an);
-  if (bn) uart_write_bytes(PORT, b, bn);
+  device_eyes_write(a, an);
+  if (bn) device_eyes_write(b, bn);
   xSemaphoreGive(wlock);
 }
 
@@ -64,13 +58,9 @@ static void run(void *arg) {
 }
 
 void adp_eyes_init(void) {
-  uart_config_t c = {.baud_rate = BAUD, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE,
-                     .stop_bits = UART_STOP_BITS_1, .flow_ctrl = UART_HW_FLOWCTRL_DISABLE, .source_clk = UART_SCLK_DEFAULT};
   wlock = xSemaphoreCreateMutex();
-  // Small buffers: internal RAM is short, and the camera needs a 16 KB block of it (2026-12-04)
-  if (uart_driver_install(PORT, 256, 256, 0, NULL, 0) || uart_param_config(PORT, &c) ||
-      uart_set_pin(PORT, CONFIG_ADP_EYES_TX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE)) {
-    ESP_LOGW(TAG, "The eyes link on GPIO%d did not start", CONFIG_ADP_EYES_TX);
+  if (!device_eyes_start()) {
+    ESP_LOGW(TAG, "The eyes did not start");
     return;
   }
   started = true;

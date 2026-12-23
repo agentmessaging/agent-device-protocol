@@ -1,9 +1,8 @@
-// Talk control and speaker for the Seeed XIAO ESP32-S3 Sense (F008).
-// Microphone: the Sense board's PDM microphone (clock GPIO42, data GPIO41) on I2S0, powered only while a
-// person talks, always under the capture sign. Talk control: press the button (BOOT by default) and speak;
+// Talk control and speaker (F008); the hardware itself is in device.c.
+// The microphone runs only while a person talks, always under the capture sign. Talk control: press the button (BOOT by default) and speak;
 // recording ends after one second of quiet, at a second press, or at 20 seconds, and the clip goes to the
 // controller as one audio event (protocol/reverse.md). Nothing is sent if nobody speaks within 5 seconds.
-// Speaker: a MAX98357A on I2S1. speaker.play stops, with played:false, when a person starts talking.
+// speaker.play stops, with played:false, when a person starts talking.
 // Listening (ADP_LISTEN, S004): the microphone runs all the time through the wake phrase detector (wake.cc)
 // under the dim sign. The phrase starts the same recording as the button. After the agent's speech ends,
 // the board records up to 8 seconds for an answer. No echo cancellation: detection pauses while it plays.
@@ -17,8 +16,6 @@
 #include <string.h>
 
 #include "driver/gpio.h"
-#include "driver/i2s_pdm.h"
-#include "driver/i2s_std.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -26,6 +23,7 @@
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
+#include "device.h"
 #include "talk.h"
 #include "vad.h"
 
@@ -56,7 +54,7 @@ static inline int adp_wake_peak(void) { return 0; }
 #define FOLLOWUP_DELAY_US 700000  // the agent's next sentence usually arrives sooner; then it plays instead
 
 static const char *TAG = "audio";
-static i2s_chan_handle_t mic, spk;
+static bool has_speaker;
 static volatile bool talking, stop_play, talk_requested, playing, listening, cancel_followup;
 static volatile int64_t followup_at;  // when to open the answer window, 0 for none
 static bool mic_on;
@@ -146,11 +144,10 @@ static int record(int16_t *pcm, int nobody_ms, bool followup, const adp_vad_t *r
   adp_lights_recording(true);
   adp_eyes_hearing(true, false);
   esp_err_t err = ESP_OK;
-  size_t got;
   if (!mic_on) {
-    if ((err = i2s_channel_enable(mic))) ESP_LOGW(TAG, "Microphone did not start: %s", esp_err_to_name(err));
+    if ((err = device_mic_start())) ESP_LOGW(TAG, "Microphone did not start: %s", esp_err_to_name(err));
     int16_t frame[FRAME];
-    for (int i = 0; i < 12; i++) i2s_channel_read(mic, frame, sizeof frame, &got, 200);  // the PDM start click lasts ~300 ms
+    for (int i = 0; i < 12; i++) device_mic_read(frame);  // the PDM start click lasts ~300 ms
   }
   adp_vad_t vad;
   if (room) {
@@ -178,8 +175,8 @@ static int record(int16_t *pcm, int nobody_ms, bool followup, const adp_vad_t *r
   talk_overflow = talk_stop_req = talk_end_now = false;
   if (streaming) xStreamBufferReset(talk_buf);
   while (n < MAX_SAMPLES && (fixed ? n < fixed * (RATE / 1000) : end == ADP_VAD_GOING)) {
-    if ((err = i2s_channel_read(mic, pcm + n, FRAME * 2, &got, 200)) || got != FRAME * 2) {
-      ESP_LOGW(TAG, "Microphone read failed after %d ms: %s, %u bytes", n * 1000 / RATE, esp_err_to_name(err), (unsigned)got);
+    if ((err = device_mic_read(pcm + n))) {
+      ESP_LOGW(TAG, "Microphone read failed after %d ms: %s", n * 1000 / RATE, esp_err_to_name(err));
       talk_reason = 2;
       break;
     }
@@ -224,7 +221,7 @@ static int record(int16_t *pcm, int nobody_ms, bool followup, const adp_vad_t *r
   portEXIT_CRITICAL(&lock);
   bool spoke = vad.spoke || fixed;
   float floor_db = vad.quiet_db;
-  if (!mic_on) i2s_channel_disable(mic);
+  if (!mic_on) device_mic_stop();
   adp_sign_release(500);
   adp_lights_recording(false);
   adp_eyes_hearing(false, spoke && !fixed);
@@ -246,7 +243,7 @@ static void talk_task(void *arg) {
   static adp_vad_t room;
   adp_vad_init(&room);
   if (listening) {
-    mic_on = i2s_channel_enable(mic) == ESP_OK;
+    mic_on = device_mic_start() == ESP_OK;
     adp_sign_listening(mic_on);
     if (!mic_on) ESP_LOGE(TAG, "Microphone did not start: not listening");
   }
@@ -255,8 +252,7 @@ static void talk_task(void *arg) {
     bool go = false, followup = false;
     if (mic_on) {
       int16_t frame[FRAME];
-      size_t got;
-      if (i2s_channel_read(mic, frame, sizeof frame, &got, 200) || got != sizeof frame) continue;
+      if (device_mic_read(frame)) continue;
       if (playing) {
         reset = true;  // it would hear the agent
         if (button_down() || talk_requested) goto pressed;  // the talk button still cuts the answer off
@@ -445,20 +441,6 @@ static bool talk_yields(void) {
   return true;
 }
 
-// Stereo frames with each sample on both channels, as Meta's Muse firmware drives a MAX98357A (Waveshare S3 1.9): the
-// amplifier's channel strap (SD) then never changes what plays
-static int speaker_start(uint32_t rate) {
-  i2s_std_clk_config_t clk = I2S_STD_CLK_DEFAULT_CONFIG(rate);
-  i2s_std_slot_config_t slot = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
-  return i2s_channel_reconfig_std_clock(spk, &clk) || i2s_channel_reconfig_std_slot(spk, &slot) || i2s_channel_enable(spk) ? -1 : 0;
-}
-static void speaker_stop(void) {
-  static const int16_t silence[256];
-  size_t w;
-  i2s_channel_write(spk, silence, sizeof silence, &w, 100);
-  i2s_channel_disable(spk);
-}
-
 // ---- S014 streamed playback. The session task writes each stream's PCM into one ring, in order; the speaker task
 // plays the oldest unfinished stream. Pending streams are ps_head..ps_tail-1 (at most 2), all state under lock.
 #define PLAY_RING (2 * 256000 + 64000)  // two pending streams, and room for audio of stopped ones not yet dropped
@@ -517,7 +499,7 @@ static void play_task(void *arg) {
     size_t avail = have ? PSTREAM(s).in - PSTREAM(s).out : 0;
     portEXIT_CRITICAL(&lock);
     if (idle) {  // every stream finished: the speaker goes off before speaker.play may use it
-      if (on) speaker_stop();
+      if (on) device_speaker_stop();
       if (on) adp_eyes_talking(false);
       on = false;
       if (underruns) ESP_LOGW(TAG, "speaker.stream: %d underruns", underruns);
@@ -581,7 +563,7 @@ static void play_task(void *arg) {
       waiting = 0;
       hold = false;
       if (!on) {
-        if (speaker_start(RATE)) {
+        if (device_speaker_start(RATE)) {
           ESP_LOGW(TAG, "speaker.stream: the speaker output failed");
           stream_stop_all();
           continue;
@@ -607,13 +589,12 @@ static void play_task(void *arg) {
     if (!keep) continue;
     int n = got / 2;
     for (int i = 0; i < n; i++) out[2 * i] = out[2 * i + 1] = pcm[i] * volume / 100;
-    size_t w;
-    i2s_channel_write(spk, out, n * 2 * sizeof *out, &w, 1000);
+    device_speaker_write(out, n * 2);
   }
 }
 
 bool adp_board_stream_init(void) {
-  if (!spk) return false;
+  if (!has_speaker) return false;
   if (!play_buf && (play_buf = xStreamBufferCreateWithCaps(PLAY_RING, 1, MALLOC_CAP_SPIRAM)))
     xTaskCreate(play_task, "play", 3072, NULL, 6, NULL);
   return play_buf;
@@ -695,34 +676,35 @@ int adp_board_play(const unsigned char *wav, size_t len, bool *played, void *use
   }
   // Volume: speech at full scale through the amplifier's 9 dB gain was noise on a USB-powered XIAO with jumper
   // wires; 12% was clean.
-  if (speaker_start(rate)) return -1;
+  if (device_speaker_start(rate)) return -1;
   stop_play = false;
   playing = true;
   adp_eyes_talking(true);
   bool stopped = false;
   ESP_LOGI(TAG, "speaker.play: %u Hz, %u ch, %.1f s", (unsigned)rate, channels, data_len / 2.0f / channels / rate);
   static int16_t out[512];  // 256 stereo frames
-  size_t samples = data_len / 2;
-  for (size_t at = 0; at < samples && !stopped;) {
+  size_t frames = data_len / 2 / channels;
+  // shortcut: straight lines between samples when the speaker keeps its own rate, a low-pass filter when music matters
+  uint32_t step = ((uint64_t)rate << 16) / device_speaker_rate(rate);
+  for (uint64_t at = 0; at >> 16 < frames && !stopped;) {
     if (stop_play) {
       stopped = true;
       break;
     }
     int k = 0;
-    for (; k < 512 && at < samples; k += 2) {
-      int16_t l, r;
-      memcpy(&l, data + 2 * at++, 2);  // a WAV chunk may start at an odd offset
-      r = l;
-      if (channels == 2 && at < samples) memcpy(&r, data + 2 * at++, 2);
-      l = l * volume / 100;
-      r = r * volume / 100;
-      out[k] = l;
-      out[k + 1] = r;
+    for (; k < 512 && at >> 16 < frames; k += 2, at += step) {
+      size_t i = at >> 16, next = i + 1 < frames ? i + 1 : i;
+      for (int c = 0; c < 2; c++) {
+        int16_t p, q;  // a WAV chunk may start at an odd offset
+        int ch = c < channels ? c : 0;
+        memcpy(&p, data + 2 * (i * channels + ch), 2);
+        memcpy(&q, data + 2 * (next * channels + ch), 2);
+        out[k + c] = (p + (int64_t)(q - p) * (at & 0xFFFF) / 65536) * volume / 100;
+      }
     }
-    size_t w;
-    i2s_channel_write(spk, out, k * sizeof *out, &w, 1000);
+    device_speaker_write(out, k);
   }
-  speaker_stop();
+  device_speaker_stop();
   playing = false;
   adp_eyes_talking(false);
   *played = !stopped;
@@ -746,31 +728,12 @@ void adp_board_beep(void) {
 
 int adp_board_audio_init(bool microphone, bool speaker) {
   adp_sign_init();
-  if (speaker) {
-    i2s_chan_config_t tc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
-    tc.auto_clear = true;
-    i2s_std_config_t sc = {
-        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(RATE),
-        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO),
-        .gpio_cfg = {.mclk = I2S_GPIO_UNUSED, .bclk = CONFIG_ADP_SPEAKER_BCLK, .ws = CONFIG_ADP_SPEAKER_WS,
-                     .dout = CONFIG_ADP_SPEAKER_DOUT, .din = I2S_GPIO_UNUSED},
-    };
-    if (i2s_new_channel(&tc, &spk, NULL) || i2s_channel_init_std_mode(spk, &sc)) {
-      ESP_LOGE(TAG, "No speaker output: speaker.play is not offered");
-      return -1;
-    }
+  if (device_sound_init(microphone, speaker)) {
+    ESP_LOGE(TAG, "No sound: the microphone and speaker are not offered");
+    return -1;
   }
+  has_speaker = speaker;
   if (microphone) {
-    i2s_chan_config_t rc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);  // PDM input is I2S0 only
-    i2s_pdm_rx_config_t pc = {
-        .clk_cfg = I2S_PDM_RX_CLK_DEFAULT_CONFIG(RATE),
-        .slot_cfg = I2S_PDM_RX_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO),
-        .gpio_cfg = {.clk = GPIO_NUM_42, .din = GPIO_NUM_41},
-    };
-    if (i2s_new_channel(&rc, NULL, &mic) || i2s_channel_init_pdm_rx_mode(mic, &pc)) {
-      ESP_LOGE(TAG, "No microphone: the talk control is off");
-      return -1;
-    }
     gpio_config_t b = {.pin_bit_mask = 1ULL << CONFIG_ADP_TALK_GPIO, .mode = GPIO_MODE_INPUT, .pull_up_en = 1};
     gpio_config(&b);
 #if CONFIG_ADP_LISTEN
