@@ -122,7 +122,7 @@ void eye_draw_band(const eye_look_t *e, eye_mount_t mount, int y0, int rows, uin
 
 // Both eyes on one wide screen, w x h upright. An eye's 240 x 240 picture is made to fit: 200 px for a plain eye (its
 // empty edges fall outside the screen), the whole height for a picture or an icon. Text runs on from one half to the other.
-void eye_draw_wide(const eye_look_t *left, const eye_look_t *right, int w, int h, int x0, int cols, bool flip, uint16_t *out) {
+void eye_draw_wide(const eye_look_t *left, const eye_look_t *right, int w, int h, int apart, int x0, int cols, bool flip, uint16_t *out) {
   prep_t pr[2];
   prepare(left, &pr[0]);
   prepare(right, &pr[1]);
@@ -130,7 +130,7 @@ void eye_draw_wide(const eye_look_t *left, const eye_look_t *right, int w, int h
     int x = flip ? w - 1 - (x0 + c) : x0 + c, i = x >= w / 2;
     const prep_t *p = &pr[i];
     int size = p->overlay || p->picture || p->icon ? h : 200;
-    int centre = w / 2 + (i ? 1 : -1) * (p->overlay ? size / 2 : 120);
+    int centre = w / 2 + (i ? 1 : -1) * (p->overlay ? size / 2 : apart / 2);
     int step = (EYE_W << 16) / size, sx = ((x - centre) * step >> 16) + EYE_W / 2;
     for (int r = 0; r < h; r++) {
       int y = flip ? r : h - 1 - r, sy = ((y - h / 2) * step >> 16) + EYE_H / 2;
