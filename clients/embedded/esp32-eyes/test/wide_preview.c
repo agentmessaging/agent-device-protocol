@@ -10,7 +10,7 @@
 static uint16_t px[640 * 172];
 
 static void show(const eye_look_t e[2]) {
-  eye_draw_wide(&e[0], &e[1], 640, 172, 0, 640, false, px);
+  eye_draw_wide(&e[0], &e[1], 640, 172, 386, 0, 640, false, px);
   for (int y = 0; y < 172; y++)
     for (int x = 0; x < 640; x++) {
       uint16_t c = px[x * 172 + 171 - y];

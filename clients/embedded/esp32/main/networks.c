@@ -259,7 +259,7 @@ void adp_net_start(EventGroupHandle_t group) {
   load();
   if (*CONFIG_ADP_WIFI_SSID) {  // the network built into the firmware is always one of them
     const adp_net_t *e = adp_nets_find(&nets, CONFIG_ADP_WIFI_SSID);
-    if (!e || strcmp(e->pass, CONFIG_ADP_WIFI_PASSWORD)) {
+    if (!e || (*CONFIG_ADP_WIFI_PASSWORD && strcmp(e->pass, CONFIG_ADP_WIFI_PASSWORD))) {  // built without it: keep the stored one
       adp_nets_add(&nets, CONFIG_ADP_WIFI_SSID, CONFIG_ADP_WIFI_PASSWORD);
       save();
     }

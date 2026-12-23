@@ -54,15 +54,15 @@ int main(void) {
   static uint16_t wide[640 * 172], turned[640 * 172];
   eye_look_t l = {.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .tilt = 1, .inner = 1}, r = l;
   r.inner = -1;
-  eye_draw_wide(&l, &r, 640, 172, 0, 640, false, wide);
+  eye_draw_wide(&l, &r, 640, 172, 240, 0, 640, false, wide);
 #define WIDE(x, y) wide[(x) * 172 + 171 - (y)]
   assert(WIDE(200, 86) == 0 && WIDE(440, 86) == 0 && WIDE(320, 86) == 0 && WIDE(200 - 50, 86) == l.color);
   assert(WIDE(200 + 40, 50) == 0 && WIDE(200 - 40, 50) == l.color);  // angry: both inner corners are the lower ones
   assert(WIDE(440 - 40, 50) == 0 && WIDE(440 + 40, 50) == l.color);
-  eye_draw_wide(&l, &r, 640, 172, 0, 640, true, turned);
+  eye_draw_wide(&l, &r, 640, 172, 240, 0, 640, true, turned);
   for (int k = 0; k < 640 * 172; k++) assert(turned[k] == wide[640 * 172 - 1 - k]);  // flip is a half turn
   for (int x = 0; x < 640; x += 32) {  // strips join into the whole
-    eye_draw_wide(&l, &r, 640, 172, x, 32, false, turned);
+    eye_draw_wide(&l, &r, 640, 172, 240, x, 32, false, turned);
     for (int k = 0; k < 32 * 172; k++) assert(turned[k] == wide[x * 172 + k]);
   }
   puts("draw ok");

@@ -34,6 +34,7 @@
 #define EX_SOUND (1 << 7)
 #define W 640
 #define H 172
+#define APART 386  // between the eyes' centres: 55% of the way from 240 to the screen's edges (owner, 2026-12-23)
 #define STRIP 32  // columns of the face per transfer
 #define FRAME_MS 33
 
@@ -146,7 +147,7 @@ void face_draw(const eye_look_t e[2]) {
   const int level = sign;
   for (int x = 0; x < W; x += STRIP) {
     wait_sent();
-    eye_draw_wide(&e[face_left], &e[!face_left], W, H, x, STRIP, flip, buf[which]);
+    eye_draw_wide(&e[face_left], &e[!face_left], W, H, APART, x, STRIP, flip, buf[which]);
     if (level) draw_sign(level, x, flip, buf[which]);
     esp_lcd_panel_draw_bitmap(panel, 0, x, H, x + STRIP, buf[which]);
     which ^= 1;

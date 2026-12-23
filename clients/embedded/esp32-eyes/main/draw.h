@@ -40,6 +40,7 @@ void eye_draw_rows(const eye_look_t *e, eye_mount_t mount, int y0, int rows, uin
 // The upright rows [y0, y0 + rows) into the panel rectangle rect = {x0, y0, x1, y1} that holds them
 void eye_draw_band(const eye_look_t *e, eye_mount_t mount, int y0, int rows, uint16_t *out, int rect[4]);
 // Both eyes on one wide screen (w x h upright) whose own rows are the picture's columns: columns [x0, x0 + cols),
-// h pixels each, from the bottom up; flip turns the picture 180 degrees
-void eye_draw_wide(const eye_look_t *left, const eye_look_t *right, int w, int h, int x0, int cols, bool flip, uint16_t *out);
+// h pixels each, from the bottom up; flip turns the picture 180 degrees; apart: pixels between the
+// eyes' centres (text fills the middle whatever it is)
+void eye_draw_wide(const eye_look_t *left, const eye_look_t *right, int w, int h, int apart, int x0, int cols, bool flip, uint16_t *out);
 uint16_t eye_rgb(int r, int g, int b);
