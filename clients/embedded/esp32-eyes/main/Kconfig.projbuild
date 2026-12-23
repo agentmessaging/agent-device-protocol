@@ -1,0 +1,24 @@
+menu "ADP eyes"
+
+choice EYES_BOARD
+    prompt "Board"
+    default EYES_BOARD_XIAO_C5
+    config EYES_BOARD_XIAO_C5
+        bool "Seeed XIAO ESP32-C5 with two GC9A01 round displays"
+    config EYES_BOARD_WAVESHARE_349
+        bool "Waveshare ESP32-S3-Touch-LCD-3.49 V2 (both eyes on its 640x172 screen)"
+        depends on IDF_TARGET_ESP32S3
+endchoice
+
+config EYES_FLIP
+    bool "Turn the picture 180 degrees"
+    depends on EYES_BOARD_WAVESHARE_349
+    default n
+
+config EYES_LINK_USB
+    bool
+    default y if EYES_BOARD_WAVESHARE_349
+    help
+        The lines come over the board's own USB port, not from a main board. No line is needed: the eyes stay awake.
+
+endmenu

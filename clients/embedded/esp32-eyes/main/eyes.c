@@ -1,7 +1,7 @@
-// Eyes for an ADP board (clients/embedded/esp32 with ADP_EYES): two GC9A01 240x240 round displays on one SPI
-// bus, following the "EYES <state>" lines the main board sends on the link. Seeed XIAO ESP32-C5 pins:
-// SCL D8 (GPIO8), SDA D10 (GPIO10), DC D2 (GPIO25), RST D3 (GPIO7), CS D0 (GPIO1) left and D1 (GPIO0) right,
-// link RX D7 (GPIO12). States: idle, hear, think, talk, sleep, setup. No line for 6 s: sleep.
+// Eyes for an ADP board (clients/embedded/esp32 with ADP_EYES), on the screens of face.h, following the
+// "EYES <state>" lines the main board sends on the link (Seeed XIAO ESP32-C5: RX D7, GPIO12).
+// States: idle, hear, think, talk, sleep, setup. No line for 6 s: sleep.
+// A board that shows the eyes by itself (EYES_LINK_USB) takes the same lines over USB, and never sleeps for lack of one.
 // S007 expressions: "EXPR <name> <intensity 0-100> <durationMs, 0 holds it> <look or -> [<emoji or ->]". With an
 // emoji the eyes become that icon. S008 text: "TEXT <fit|ticker|number> <durationMs> <text to the end of the line>".
 // S009: EXPR takes the animation (or -) after the emoji; TEXT is "TEXT <style> <durationMs> <animation or -> <text>".
@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "draw.h"
+#include "face.h"
 #include "expressions.h"
 #include "icons.h"
 #include "text.h"
@@ -21,38 +22,27 @@
 #include "fire.h"
 #include "esp_heap_caps.h"
 #include "driver/gpio.h"
-#include "driver/spi_master.h"
 #include "driver/uart.h"
-#include "esp_lcd_gc9a01.h"
-#include "esp_lcd_panel_io.h"
-#include "esp_lcd_panel_ops.h"
+#include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_attr.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
 #include "freertos/task.h"
 
-#define PIN_SCLK 8
-#define PIN_MOSI 10
-#define PIN_DC 25
-#define PIN_RST 7
-#define PIN_CS_LEFT 1
-#define PIN_CS_RIGHT 0
 #define PIN_LINK_RX 12
-#define BAND 24  // rows per transfer
-// On the toy the displays' pins face the C5: the left eye's header points right, the right eye's left
-static const eye_mount_t MOUNT[2] = {EYE_HEADER_LEFT, EYE_HEADER_RIGHT};  // each is the other turned 180°: hearts were upside down
-// Display 1 is the one on the left of a person facing the toy (seen 2026-12-04: the ticker started mid-face)
-enum { LEFT = 1 };
-#define SPI_HZ (20 * 1000 * 1000)  // jumper wires: 40 MHz can garble the picture
+#if CONFIG_EYES_LINK_USB
+#define LINK_USB 1
+#else
+#define LINK_USB 0
+#endif
 
 static const char *TAG = "eyes";
 static RTC_NOINIT_ATTR uint32_t restarts;  // since power-on: kept through a restart
-static esp_lcd_panel_handle_t panel[2];
-static SemaphoreHandle_t done;
+static volatile int frames;
 static volatile int state;  // index into STATES
 static volatile int64_t heard_at, junk_at;  // the last good line; the last bytes that were not one
 static const char *STATES[] = {"idle", "hear", "think", "talk", "sleep", "setup"};
@@ -78,86 +68,45 @@ static const char *LOOKS[] = {"center", "left", "right", "up", "down"};
 static const float LOOK_XY[5][2] = {{0, 0}, {-0.8f, 0}, {0.8f, 0}, {0, -0.6f}, {0, 0.6f}};
 enum { IDLE, HEAR, THINK, TALK, SLEEP, SETUP };
 
-static bool sent(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *d, void *ctx) {
-  BaseType_t woke = pdFALSE;
-  xSemaphoreGiveFromISR(done, &woke);
-  return woke == pdTRUE;
+// Bytes from the main board, or from the computer on this board's own USB port
+#if CONFIG_EYES_LINK_USB
+static int link_read(void *to, int n, int ms) { return usb_serial_jtag_read_bytes(to, n, pdMS_TO_TICKS(ms)); }
+
+static esp_err_t link_start(void) {
+  usb_serial_jtag_driver_config_t c = {.rx_buffer_size = 16384, .tx_buffer_size = 2048};
+  esp_err_t err = usb_serial_jtag_driver_install(&c);
+  if (!err) usb_serial_jtag_vfs_use_driver();  // the log shares the port
+  return err;
 }
+#else
+static int link_read(void *to, int n, int ms) { return uart_read_bytes(UART_NUM_1, to, n, pdMS_TO_TICKS(ms)); }
 
-// Set up both displays again: a power dip (the main board starting Wi-Fi on the same USB cable) resets a display,
-// which then shows random pixels until it is set up again
-static volatile int frames, lost;
-
-// A transfer's "done" can be lost (a supply dip on the bus): wait at most 500 ms, so the eyes miss a frame
-// instead of freezing on the last picture forever
-static void wait_sent(void) {
-  if (!xSemaphoreTake(done, pdMS_TO_TICKS(500))) lost++;
-}
-
-// The reset pulse blanks both screens for a moment (a person sees a blink), so it is used only in the first
-// 30 s, when a screen that powered up late needs it; after that only the commands are sent again.
-static void displays_setup(void) {
-  if (esp_timer_get_time() < 30000000) {
-    gpio_set_level(PIN_RST, 0);
-    vTaskDelay(pdMS_TO_TICKS(20));
-    gpio_set_level(PIN_RST, 1);
-    vTaskDelay(pdMS_TO_TICKS(150));
-  }
-  for (int i = 0; i < 2; i++) {
-    esp_lcd_panel_init(panel[i]);
-    esp_lcd_panel_invert_color(panel[i], true);
-    esp_lcd_panel_disp_on_off(panel[i], true);
-  }
-}
-
-static void displays_init(void) {
-  done = xSemaphoreCreateCounting(2, 2);
-  spi_bus_config_t bus = {.sclk_io_num = PIN_SCLK, .mosi_io_num = PIN_MOSI, .miso_io_num = -1, .quadwp_io_num = -1,
-                          .quadhd_io_num = -1, .max_transfer_sz = 64};
-  // shortcut: no DMA (XIAO C5: DMA transfers never reached the displays), 64-byte transfers; find the DMA fault to speed up
-  ESP_ERROR_CHECK(spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_DISABLED));
-  // One reset line for both displays
-  gpio_config_t rst = {.pin_bit_mask = 1ULL << PIN_RST, .mode = GPIO_MODE_OUTPUT};
-  gpio_config(&rst);
-  gpio_set_level(PIN_RST, 0);
-  vTaskDelay(pdMS_TO_TICKS(20));
-  gpio_set_level(PIN_RST, 1);
-  vTaskDelay(pdMS_TO_TICKS(150));
-  const int cs[2] = {PIN_CS_LEFT, PIN_CS_RIGHT};
-  for (int i = 0; i < 2; i++) {
-    esp_lcd_panel_io_handle_t io;
-    vTaskDelay(pdMS_TO_TICKS(i ? 0 : 300));  // let the shared 5 V settle after power-on
-    esp_lcd_panel_io_spi_config_t ioc = GC9A01_PANEL_IO_SPI_CONFIG(cs[i], PIN_DC, sent, NULL);
-    ioc.pclk_hz = SPI_HZ;
-    ioc.trans_queue_depth = 2;
-    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SPI2_HOST, &ioc, &io));
-    esp_lcd_panel_dev_config_t pc = {.reset_gpio_num = -1, .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR, .bits_per_pixel = 16};
-    ESP_ERROR_CHECK(esp_lcd_new_panel_gc9a01(io, &pc, &panel[i]));
-    esp_lcd_panel_init(panel[i]);
-    esp_lcd_panel_invert_color(panel[i], true);  // IPS panels; if red shows as blue, flip rgb_ele_order instead
-    esp_lcd_panel_disp_on_off(panel[i], true);
-  }
-}
-
-// The link: "EYES <state>" lines; anything else (the main board's boot text) is ignored
-static void link_task(void *arg) {
+static esp_err_t link_start(void) {
   uart_config_t c = {.baud_rate = LINK_BAUD, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE,
                      .stop_bits = UART_STOP_BITS_1, .flow_ctrl = UART_HW_FLOWCTRL_DISABLE, .source_clk = UART_SCLK_DEFAULT};
   esp_err_t err = uart_driver_install(UART_NUM_1, 16384, 0, 0, NULL, 0);
   if (!err) err = uart_param_config(UART_NUM_1, &c);
   if (!err) err = uart_set_pin(UART_NUM_1, UART_PIN_NO_CHANGE, PIN_LINK_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
-  if (err) ESP_LOGE(TAG, "link on GPIO%d did not start: %s", PIN_LINK_RX, esp_err_to_name(err));
+  return err;
+}
+#endif
+
+// The link: "EYES <state>" lines; anything else (the main board's boot text) is ignored
+static void link_task(void *arg) {
+  esp_err_t err = link_start();
+  if (err) ESP_LOGE(TAG, "the link did not start: %s", esp_err_to_name(err));
   char line[TEXT_MAX + 32];
   int n = 0, bytes = 0, lines = 0, other = 0;
   int64_t told = esp_timer_get_time();
   for (;;) {
     uint8_t ch;
     if (esp_timer_get_time() - told > 5000000) {  // what the link carried in the last 5 s
-      ESP_LOGI(TAG, "link: %d bytes, %d EYES lines, %d other lines, pin level %d; %d frames, %d lost transfers", bytes, lines, other, gpio_get_level(PIN_LINK_RX), frames, lost);
+      ESP_LOGI(TAG, "link: %d bytes, %d EYES lines, %d other lines, pin level %d; %d frames, %d lost transfers", bytes, lines, other,
+               LINK_USB ? -1 : gpio_get_level(PIN_LINK_RX), frames, face_lost);
       bytes = lines = other = 0;
       told = esp_timer_get_time();
     }
-    if (uart_read_bytes(UART_NUM_1, &ch, 1, pdMS_TO_TICKS(1000)) != 1) continue;
+    if (link_read(&ch, 1, 1000) != 1) continue;
     bytes++;
     if (ch != '\n') {
       if (n < (int)sizeof line - 1) line[n++] = (char)ch;
@@ -192,7 +141,7 @@ static void link_task(void *arg) {
       while (got < len) {  // the bytes follow at once; a pause of 300 ms means they were lost
         int want = len - got;
         if (!take && want > (int)sizeof skip) want = sizeof skip;
-        int r = uart_read_bytes(UART_NUM_1, take ? jpeg + got : skip, want, pdMS_TO_TICKS(300));
+        int r = link_read(take ? jpeg + got : skip, want, 300);
         if (r <= 0) break;
         got += r;
       }
@@ -237,7 +186,7 @@ static float approach(float v, float to, float k) { return v + (to - v) * k; }
 static float rnd(float a, float b) { return a + (b - a) * (esp_random() % 1000) / 1000.0f; }
 
 void app_main(void) {
-  displays_init();
+  face_init();
   jpeg = heap_caps_malloc(PICTURE_MAX, MALLOC_CAP_SPIRAM);
   uint16_t *picture = heap_caps_malloc(EYE_W * EYE_H * 2, MALLOC_CAP_SPIRAM);
   if (!jpeg || !picture) ESP_LOGW(TAG, "no PSRAM: no pictures");
@@ -249,11 +198,10 @@ void app_main(void) {
     int rc = picture_decode(jpg0, jpg1 - jpg0, picture);
     ESP_LOGI(TAG, "picture check: %d in %d ms", rc, (int)((esp_timer_get_time() - t0) / 1000));
   }
-  uint16_t *buf[2] = {heap_caps_malloc(EYE_W * BAND * 2, MALLOC_CAP_DMA), heap_caps_malloc(EYE_W * BAND * 2, MALLOC_CAP_DMA)};
   // The person sees eye 0 on the left; its side towards the other eye is +x in the upright picture
   // The side towards the other eye is +x in the upright picture for the left eye, -x for the right one
-  eye_look_t e[2] = {{.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .inner = LEFT == 0 ? 1 : -1},
-                     {.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .inner = LEFT == 1 ? 1 : -1}};
+  eye_look_t e[2] = {{.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .inner = FACE_LEFT == 0 ? 1 : -1},
+                     {.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .inner = FACE_LEFT == 1 ? 1 : -1}};
   float tx = 0, ty = 0;
   int64_t next_look = 0, next_blink = 0;
   int blink_frames = 0;
@@ -287,7 +235,6 @@ void app_main(void) {
   int64_t fire_at = 0;  // the fire's own clock: one step a 30th of a second, whatever the frame rate
   bool burning = false;
   int showcase = 0;  // the next step of the power-on showcase: the expressions, then the icons
-  int which = 0;
   // A restart that was not a power-on says why on the screens for 3 s, so it shows without a computer: POWER (the
   // supply dipped), CRASH (a fault or a watchdog) or RESTART, with how many since power-on
   esp_reset_reason_t why = esp_reset_reason();
@@ -302,28 +249,16 @@ void app_main(void) {
     static text_t say;
     text_set(&say, TEXT_LABEL, words, 0);  // drawn once, so it must not run
     text_frame(&say, 0);
-    for (int i = 0; i < 2; i++) {
-      eye_look_t blank = {.color = eye_rgb(255, 140, 0), .overlay = text_pixel, .overlay_ctx = &say, .eye = i == LEFT ? 0 : 1};
-      for (int y = 0; y < EYE_H; y += BAND) {
-        int r[4];
-        wait_sent();
-        eye_draw_band(&blank, MOUNT[i], y, BAND, buf[which], r);
-        esp_lcd_panel_draw_bitmap(panel[i], r[0], r[1], r[2], r[3], buf[which]);
-        which ^= 1;
-      }
-    }
+    eye_look_t blank[2];
+    for (int i = 0; i < 2; i++)
+      blank[i] = (eye_look_t){.color = eye_rgb(255, 140, 0), .overlay = text_pixel, .overlay_ctx = &say, .eye = i == FACE_LEFT ? 0 : 1};
+    face_draw(blank);
     vTaskDelay(pdMS_TO_TICKS(3000));
   }
   // Start-up check: each eye red, green, blue, so a display that shows nothing is a wiring fault, not the picture
   const uint16_t test[3] = {eye_rgb(255, 0, 0), eye_rgb(0, 255, 0), eye_rgb(0, 0, 255)};
   for (int t = 0; t < 3; t++) {
-    for (int i = 0; i < 2; i++)
-      for (int y = 0; y < EYE_H; y += BAND) {
-        wait_sent();
-        for (int k = 0; k < EYE_W * BAND; k++) buf[which][k] = test[t];
-        esp_lcd_panel_draw_bitmap(panel[i], 0, y, EYE_W, y + BAND, buf[which]);
-        which ^= 1;
-      }
+    face_fill(test[t]);
     ESP_LOGI(TAG, "test colour %d drawn", t);
     vTaskDelay(pdMS_TO_TICKS(200));
   }
@@ -331,15 +266,12 @@ void app_main(void) {
   int64_t setup_at = esp_timer_get_time();
   for (;;) {
     if (esp_timer_get_time() - setup_at > 5000000) {  // every 5 s, between frames
-      for (int k = 0; k < 2; k++) wait_sent();  // both buffers' transfers finished
-      displays_setup();
-      xSemaphoreGive(done);
-      xSemaphoreGive(done);
+      face_refresh();
       setup_at = esp_timer_get_time();
     }
     int64_t now = esp_timer_get_time();
     int s = state;
-    if (s != SLEEP && now - heard_at > 6000000) s = SLEEP;  // the main board is off or the link is down
+    if (!LINK_USB && s != SLEEP && now - heard_at > 6000000) s = SLEEP;  // the main board is off or the link is down
     // Asleep while bytes still arrive that are not lines: the link is noisy, not off. Say so now and then
     static int64_t noise_told;
     if (s == SLEEP && !text_on && now - junk_at < 2000000 && now - noise_told > 10000000) {
@@ -470,7 +402,7 @@ void app_main(void) {
     motion_t motion;
     animation_at(kind, (int)((now - (icon && expr_anim < 0 && !texting && !showing ? icon_since : item_since)) / 1000), &motion);
     for (int i = 0; i < 2; i++) {
-      e[i].overlay = texting ? text_pixel : NULL, e[i].overlay_ctx = &text, e[i].eye = i == LEFT ? 0 : 1;
+      e[i].overlay = texting ? text_pixel : NULL, e[i].overlay_ctx = &text, e[i].eye = i == FACE_LEFT ? 0 : 1;
       e[i].icon = icon && !burning ? ICONS[shown].px : NULL;
       e[i].picture = showing || burning ? picture : NULL;
       e[i].icon_palette = icon ? ICONS[shown].palette : NULL;
@@ -487,15 +419,7 @@ void app_main(void) {
       e[i].color = eye_rgb(g[i].r, g[i].g, g[i].b);
     }
     if (blink_frames > 0) blink_frames--;
-    // Both eyes band by band of the upright picture, so they blink and change together
-    for (int y = 0; y < EYE_H; y += BAND)
-      for (int i = 0; i < 2; i++) {
-        int r[4];
-        wait_sent();  // this buffer's last transfer has finished
-        eye_draw_band(&e[i], MOUNT[i], y, BAND, buf[which], r);
-        esp_lcd_panel_draw_bitmap(panel[i], r[0], r[1], r[2], r[3], buf[which]);
-        which ^= 1;
-      }
+    face_draw(e);
     frames++;
   }
 }

@@ -1,5 +1,6 @@
 // The eye picture, as a pure function of the look: no I/O, so it is the same on the board and in a test.
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
 
 #define EYE_W 240
@@ -38,4 +39,7 @@ typedef enum { EYE_HEADER_UP, EYE_HEADER_RIGHT, EYE_HEADER_LEFT } eye_mount_t;
 void eye_draw_rows(const eye_look_t *e, eye_mount_t mount, int y0, int rows, uint16_t *out);
 // The upright rows [y0, y0 + rows) into the panel rectangle rect = {x0, y0, x1, y1} that holds them
 void eye_draw_band(const eye_look_t *e, eye_mount_t mount, int y0, int rows, uint16_t *out, int rect[4]);
+// Both eyes on one wide screen (w x h upright) whose own rows are the picture's columns: columns [x0, x0 + cols),
+// h pixels each, from the bottom up; flip turns the picture 180 degrees
+void eye_draw_wide(const eye_look_t *left, const eye_look_t *right, int w, int h, int x0, int cols, bool flip, uint16_t *out);
 uint16_t eye_rgb(int r, int g, int b);
