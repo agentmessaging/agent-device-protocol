@@ -1,0 +1,14 @@
+menu "Waveshare ESP32-S3-Touch-LCD-3.49"
+
+    config ADP_FACE_FLIP
+        bool "Turn the face 180 degrees"
+        default n
+
+    config ADP_MIC_GAIN_DB
+        int "Microphone gain (dB)"
+        range 0 37
+        default 30
+
+endmenu
+
+rsource "../../esp32/main/Kconfig.projbuild"

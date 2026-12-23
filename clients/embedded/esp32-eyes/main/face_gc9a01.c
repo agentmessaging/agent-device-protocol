@@ -25,6 +25,7 @@ static const eye_mount_t MOUNT[2] = {EYE_HEADER_LEFT, EYE_HEADER_RIGHT};  // eac
 #define SPI_HZ (20 * 1000 * 1000)  // jumper wires: 40 MHz can garble the picture
 
 volatile int face_lost;
+const int face_left = 1;  // seen 2026-12-04: the ticker started mid-face
 static esp_lcd_panel_handle_t panel[2];
 static SemaphoreHandle_t done;
 static uint16_t *buf[2];

@@ -26,8 +26,6 @@
 // Supplied by your board port (see README). Returns 0 when the text is on the screen.
 int adp_board_show_text(const char *text, void *user);
 #endif
-#if CONFIG_ADP_CAMERA
-int adp_board_camera_init(void);  // board_camera.c
 void adp_board_doctor(EventGroupHandle_t wifi, const char *url);  // board_doctor.c
 int adp_board_audio_init(bool microphone, bool speaker);
 bool adp_board_listening(void);
@@ -45,6 +43,8 @@ bool adp_board_stream_finished(bool *played);
 void adp_board_stream_reset(void);
 bool adp_board_take_talk(unsigned char **wav, size_t *len, const char **opened_by);
 #include "talk.h"
+#if CONFIG_ADP_CAMERA
+int adp_board_camera_init(void);  // board_camera.c
 int adp_board_snapshot(unsigned char **jpeg, size_t *len, void *user);
 #endif
 

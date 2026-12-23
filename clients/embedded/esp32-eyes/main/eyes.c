@@ -1,7 +1,7 @@
 // Eyes for an ADP board (clients/embedded/esp32 with ADP_EYES), on the screens of face.h, following the
 // "EYES <state>" lines the main board sends on the link (Seeed XIAO ESP32-C5: RX D7, GPIO12).
 // States: idle, hear, think, talk, sleep, setup. No line for 6 s: sleep.
-// A board that shows the eyes by itself (EYES_LINK_USB) takes the same lines over USB, and never sleeps for lack of one.
+// A device that draws its own eyes sends the same lines with no wire, and then the eyes never sleep for lack of one.
 // S007 expressions: "EXPR <name> <intensity 0-100> <durationMs, 0 holds it> <look or -> [<emoji or ->]". With an
 // emoji the eyes become that icon. S008 text: "TEXT <fit|ticker|number> <durationMs> <text to the end of the line>".
 // S009: EXPR takes the animation (or -) after the emoji; TEXT is "TEXT <style> <durationMs> <animation or -> <text>".
@@ -21,10 +21,6 @@
 #include "picture.h"
 #include "fire.h"
 #include "esp_heap_caps.h"
-#include "driver/gpio.h"
-#include "driver/uart.h"
-#include "driver/usb_serial_jtag.h"
-#include "driver/usb_serial_jtag_vfs.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_attr.h"
@@ -32,13 +28,6 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-
-#define PIN_LINK_RX 12
-#if CONFIG_EYES_LINK_USB
-#define LINK_USB 1
-#else
-#define LINK_USB 0
-#endif
 
 static const char *TAG = "eyes";
 static RTC_NOINIT_ATTR uint32_t restarts;  // since power-on: kept through a restart
@@ -63,33 +52,9 @@ static struct {
 static uint8_t *jpeg;
 static volatile size_t jpeg_len;  // non-zero: waiting
 static int jpeg_ms, jpeg_anim;
-#define LINK_BAUD 1000000  // 2 Mbit/s lost whole minutes on breadboard wires between two supplies (2026-12-04)
 static const char *LOOKS[] = {"center", "left", "right", "up", "down"};
 static const float LOOK_XY[5][2] = {{0, 0}, {-0.8f, 0}, {0.8f, 0}, {0, -0.6f}, {0, 0.6f}};
 enum { IDLE, HEAR, THINK, TALK, SLEEP, SETUP };
-
-// Bytes from the main board, or from the computer on this board's own USB port
-#if CONFIG_EYES_LINK_USB
-static int link_read(void *to, int n, int ms) { return usb_serial_jtag_read_bytes(to, n, pdMS_TO_TICKS(ms)); }
-
-static esp_err_t link_start(void) {
-  usb_serial_jtag_driver_config_t c = {.rx_buffer_size = 16384, .tx_buffer_size = 2048};
-  esp_err_t err = usb_serial_jtag_driver_install(&c);
-  if (!err) usb_serial_jtag_vfs_use_driver();  // the log shares the port
-  return err;
-}
-#else
-static int link_read(void *to, int n, int ms) { return uart_read_bytes(UART_NUM_1, to, n, pdMS_TO_TICKS(ms)); }
-
-static esp_err_t link_start(void) {
-  uart_config_t c = {.baud_rate = LINK_BAUD, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE,
-                     .stop_bits = UART_STOP_BITS_1, .flow_ctrl = UART_HW_FLOWCTRL_DISABLE, .source_clk = UART_SCLK_DEFAULT};
-  esp_err_t err = uart_driver_install(UART_NUM_1, 16384, 0, 0, NULL, 0);
-  if (!err) err = uart_param_config(UART_NUM_1, &c);
-  if (!err) err = uart_set_pin(UART_NUM_1, UART_PIN_NO_CHANGE, PIN_LINK_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
-  return err;
-}
-#endif
 
 // The link: "EYES <state>" lines; anything else (the main board's boot text) is ignored
 static void link_task(void *arg) {
@@ -101,8 +66,8 @@ static void link_task(void *arg) {
   for (;;) {
     uint8_t ch;
     if (esp_timer_get_time() - told > 5000000) {  // what the link carried in the last 5 s
-      ESP_LOGI(TAG, "link: %d bytes, %d EYES lines, %d other lines, pin level %d; %d frames, %d lost transfers", bytes, lines, other,
-               LINK_USB ? -1 : gpio_get_level(PIN_LINK_RX), frames, face_lost);
+      ESP_LOGI(TAG, "link: %d bytes, %d EYES lines, %d other lines; %d frames, %d lost transfers", bytes, lines, other,
+               frames, face_lost);
       bytes = lines = other = 0;
       told = esp_timer_get_time();
     }
@@ -185,8 +150,7 @@ static void link_task(void *arg) {
 static float approach(float v, float to, float k) { return v + (to - v) * k; }
 static float rnd(float a, float b) { return a + (b - a) * (esp_random() % 1000) / 1000.0f; }
 
-void app_main(void) {
-  face_init();
+void eyes_run(void *unused) {
   jpeg = heap_caps_malloc(PICTURE_MAX, MALLOC_CAP_SPIRAM);
   uint16_t *picture = heap_caps_malloc(EYE_W * EYE_H * 2, MALLOC_CAP_SPIRAM);
   if (!jpeg || !picture) ESP_LOGW(TAG, "no PSRAM: no pictures");
@@ -200,8 +164,8 @@ void app_main(void) {
   }
   // The person sees eye 0 on the left; its side towards the other eye is +x in the upright picture
   // The side towards the other eye is +x in the upright picture for the left eye, -x for the right one
-  eye_look_t e[2] = {{.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .inner = FACE_LEFT == 0 ? 1 : -1},
-                     {.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .inner = FACE_LEFT == 1 ? 1 : -1}};
+  eye_look_t e[2] = {{.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .inner = face_left == 0 ? 1 : -1},
+                     {.open = 1, .iris = 80, .pupil = 34, .color = eye_rgb(0, 200, 255), .inner = face_left == 1 ? 1 : -1}};
   float tx = 0, ty = 0;
   int64_t next_look = 0, next_blink = 0;
   int blink_frames = 0;
@@ -251,7 +215,7 @@ void app_main(void) {
     text_frame(&say, 0);
     eye_look_t blank[2];
     for (int i = 0; i < 2; i++)
-      blank[i] = (eye_look_t){.color = eye_rgb(255, 140, 0), .overlay = text_pixel, .overlay_ctx = &say, .eye = i == FACE_LEFT ? 0 : 1};
+      blank[i] = (eye_look_t){.color = eye_rgb(255, 140, 0), .overlay = text_pixel, .overlay_ctx = &say, .eye = i == face_left ? 0 : 1};
     face_draw(blank);
     vTaskDelay(pdMS_TO_TICKS(3000));
   }
@@ -271,7 +235,7 @@ void app_main(void) {
     }
     int64_t now = esp_timer_get_time();
     int s = state;
-    if (!LINK_USB && s != SLEEP && now - heard_at > 6000000) s = SLEEP;  // the main board is off or the link is down
+    if (link_is_wire && s != SLEEP && now - heard_at > 6000000) s = SLEEP;  // the main board is off or the link is down
     // Asleep while bytes still arrive that are not lines: the link is noisy, not off. Say so now and then
     static int64_t noise_told;
     if (s == SLEEP && !text_on && now - junk_at < 2000000 && now - noise_told > 10000000) {
@@ -402,7 +366,7 @@ void app_main(void) {
     motion_t motion;
     animation_at(kind, (int)((now - (icon && expr_anim < 0 && !texting && !showing ? icon_since : item_since)) / 1000), &motion);
     for (int i = 0; i < 2; i++) {
-      e[i].overlay = texting ? text_pixel : NULL, e[i].overlay_ctx = &text, e[i].eye = i == FACE_LEFT ? 0 : 1;
+      e[i].overlay = texting ? text_pixel : NULL, e[i].overlay_ctx = &text, e[i].eye = i == face_left ? 0 : 1;
       e[i].icon = icon && !burning ? ICONS[shown].px : NULL;
       e[i].picture = showing || burning ? picture : NULL;
       e[i].icon_palette = icon ? ICONS[shown].palette : NULL;

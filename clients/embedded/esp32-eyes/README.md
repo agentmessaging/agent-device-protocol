@@ -33,32 +33,9 @@ red. Text is drawn in the same blue. A status light, if a toy needs one, is a se
 Link: main board TX (XIAO ESP32-S3 D6, GPIO43) through 1 kOhm to the C5's D7 (GPIO12), and GND to GND. One power
 source: the main board's 5V to the C5's 5V, and only one USB cable plugged in at a time.
 
-## One board with its own screen: Waveshare ESP32-S3-Touch-LCD-3.49
-
-An ESP32-S3 (16 MB flash, 8 MB PSRAM) with a 640 x 172 touch screen, two microphones, a speaker output, a motion
-sensor, a clock, an SD slot and a battery connector. No camera. Both eyes are drawn on the one screen, so there are no
-wires. For **version 2** (Rev1.1 on the circuit board, every unit shipped since June 2026); on version 1 the backlight
-and reset are on other pins and the screen stays dark.
-
-| Part | Pins |
-| --- | --- |
-| Screen AXS15231B, QSPI | CS 9, SCLK 10, D0-D3 11-14; reset: expander pin 5 |
-| Backlight | GPIO42 (low is bright), and expander pin 1 high |
-| I/O expander TCA9554 (0x20) | SDA 47, SCL 48; pin 6 keeps the board on when it runs from its battery |
-
-```bash
-idf.py -B build-ws -D SDKCONFIG=build-ws/sdkconfig -D SDKCONFIG_DEFAULTS=sdkconfig.defaults.waveshare-lcd-349 build
-idf.py -B build-ws -p PORT flash
-```
-
-Flashing replaces the factory program. Copy it first, to be able to put it back:
-`esptool.py -p PORT read_flash 0 0x1000000 factory.bin` (and `write_flash 0 factory.bin`). The copy also holds any
-Wi-Fi password the board was given: keep it private.
-
-This is the first step, the eyes alone: no Wi-Fi, no sound, no agent yet. They look around and blink. The lines of the
-link work over the board's USB port, for example `EYES think`, `EXPR happy 100 3000 -` or `TEXT fit 5000 - HELLO`.
-A `fit` text shows once on each half, as it does on two displays. The picture can be turned with `EYES_FLIP`.
-`test/wide_preview.c` draws every face on a computer as this screen shows it.
+A device with its own screen can draw the same eyes inside its own program: see
+[Waveshare ESP32-S3-Touch-LCD-3.49](../waveshare-lcd-349/README.md). It supplies `face.h`'s screen and link functions;
+`test/wide_preview.c` draws every face on a computer as that screen shows it.
 
 ## Build (XIAO ESP32-C5)
 

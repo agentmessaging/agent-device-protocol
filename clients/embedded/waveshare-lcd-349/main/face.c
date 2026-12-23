@@ -2,8 +2,9 @@
 // shipped since June 2026). Version 1 has other backlight and reset pins and stays dark with this file.
 // Screen: AXS15231B on QSPI, 172 x 640 upright, so its rows are the face's columns. Backlight: GPIO42 (low is bright)
 // and the enable on pin 1 of the TCA9554 I/O expander, which also holds the screen's reset (pin 5) and the board's own
-// power when it runs from its battery (pin 6).
+// power when it runs from its battery (pin 6), and switches the speaker's amplifier (pin 7).
 #include "face.h"
+#include "face_sign.h"
 
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
@@ -30,6 +31,7 @@
 #define EX_BACKLIGHT (1 << 1)
 #define EX_RESET (1 << 5)
 #define EX_POWER (1 << 6)
+#define EX_SOUND (1 << 7)
 #define W 640
 #define H 172
 #define STRIP 32  // columns of the face per transfer
@@ -37,6 +39,7 @@
 
 static const char *TAG = "face";
 volatile int face_lost;
+const int face_left = 0;
 static esp_lcd_panel_handle_t panel;
 static i2c_master_dev_handle_t expander;
 static SemaphoreHandle_t done;
@@ -74,7 +77,7 @@ void face_init(void) {
   ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &dc, &expander));
   // The levels first, then the pins become outputs (0 in the direction register), so nothing glitches
   outputs(EX_POWER | EX_RESET);
-  expander_write(3, (uint8_t)~(EX_POWER | EX_RESET | EX_BACKLIGHT));
+  expander_write(3, (uint8_t)~(EX_POWER | EX_RESET | EX_BACKLIGHT | EX_SOUND));
   vTaskDelay(pdMS_TO_TICKS(30));
   outputs(EX_POWER);
   vTaskDelay(pdMS_TO_TICKS(250));
@@ -99,7 +102,7 @@ void face_init(void) {
   for (int i = 0; i < 2; i++) buf[i] = heap_caps_malloc(STRIP * H * 2, MALLOC_CAP_DMA);
   assert(buf[0] && buf[1]);
   face_fill(0);
-  outputs(EX_POWER | EX_RESET | EX_BACKLIGHT);  // lit once the screen is clean
+  outputs(EX_POWER | EX_RESET | EX_BACKLIGHT | EX_SOUND);  // lit once the screen is clean
 }
 
 void face_refresh(void) {}  // screen and board share one supply: nothing resets one without the other
@@ -114,8 +117,23 @@ void face_fill(uint16_t color) {
   }
 }
 
+static volatile int sign, sign_shown;
+void face_sign(int level) { sign = level; }
+int face_sign_shown(void) { return sign_shown; }
+
+// A dot at the top between the eyes, with a black edge so it shows on a picture too
+static void draw_sign(int level, int x0, bool flip, uint16_t *out) {
+  const int r = level == 2 ? 9 : 5, edge = r + 3;
+  const uint16_t color = level == 2 ? eye_rgb(255, 0, 0) : eye_rgb(150, 80, 0);
+  for (int dx = -edge; dx <= edge; dx++)
+    for (int dy = -edge; dy <= edge; dy++) {
+      int d = dx * dx + dy * dy, x = W / 2 + dx - x0, up = flip ? 14 + dy : H - 1 - (14 + dy);
+      if (x >= 0 && x < STRIP && d <= edge * edge) out[x * H + up] = d <= r * r ? color : 0;
+    }
+}
+
 void face_draw(const eye_look_t e[2]) {
-#if CONFIG_EYES_FLIP
+#if CONFIG_ADP_FACE_FLIP
   const bool flip = true;
 #else
   const bool flip = false;
@@ -125,10 +143,13 @@ void face_draw(const eye_look_t e[2]) {
     vTaskDelay(1);
     last = xTaskGetTickCount();
   }
+  const int level = sign;
   for (int x = 0; x < W; x += STRIP) {
     wait_sent();
-    eye_draw_wide(&e[FACE_LEFT], &e[!FACE_LEFT], W, H, x, STRIP, flip, buf[which]);
+    eye_draw_wide(&e[face_left], &e[!face_left], W, H, x, STRIP, flip, buf[which]);
+    if (level) draw_sign(level, x, flip, buf[which]);
     esp_lcd_panel_draw_bitmap(panel, 0, x, H, x + STRIP, buf[which]);
     which ^= 1;
   }
+  sign_shown = level;
 }
